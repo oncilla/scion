@@ -1,0 +1,3 @@
+# The old-side harness is copied into an unmodified checkout by run.sh and
+# built there; it is not part of this build.
+# gazelle:exclude old
