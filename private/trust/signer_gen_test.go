@@ -431,6 +431,14 @@ func TestSignerGenGenerate(t *testing.T) {
 				}
 				signers, err := gen.Generate(context.Background())
 				tc.assertFunc(t, err)
+				// The fields for multi-algorithm signing are covered by
+				// TestSignerGenKeyIDPin.
+				for i := range signers {
+					signers[i].LatestTRC = cppki.TRC{}
+					signers[i].ChainPath = nil
+					signers[i].KeyIDTRCHasPolicy = false
+					signers[i].AlgorithmOID = nil
+				}
 				assert.Equal(t, tc.expected, signers)
 			})
 		}

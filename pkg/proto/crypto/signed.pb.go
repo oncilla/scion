@@ -25,10 +25,16 @@ const (
 type SignatureAlgorithm int32
 
 const (
-	SignatureAlgorithm_SIGNATURE_ALGORITHM_UNSPECIFIED       SignatureAlgorithm = 0
+	// Unspecified signature algorithm. This value is never valid.
+	SignatureAlgorithm_SIGNATURE_ALGORITHM_UNSPECIFIED SignatureAlgorithm = 0
+	// ECDS with SHA256.
 	SignatureAlgorithm_SIGNATURE_ALGORITHM_ECDSA_WITH_SHA256 SignatureAlgorithm = 1
+	// ECDS with SHA384.
 	SignatureAlgorithm_SIGNATURE_ALGORITHM_ECDSA_WITH_SHA384 SignatureAlgorithm = 2
+	// ECDS with SHA512.
 	SignatureAlgorithm_SIGNATURE_ALGORITHM_ECDSA_WITH_SHA512 SignatureAlgorithm = 3
+	// The algorithm is identified by Header.signature_algorithm_oid.
+	SignatureAlgorithm_SIGNATURE_ALGORITHM_OID SignatureAlgorithm = 4
 )
 
 // Enum value maps for SignatureAlgorithm.
@@ -38,12 +44,14 @@ var (
 		1: "SIGNATURE_ALGORITHM_ECDSA_WITH_SHA256",
 		2: "SIGNATURE_ALGORITHM_ECDSA_WITH_SHA384",
 		3: "SIGNATURE_ALGORITHM_ECDSA_WITH_SHA512",
+		4: "SIGNATURE_ALGORITHM_OID",
 	}
 	SignatureAlgorithm_value = map[string]int32{
 		"SIGNATURE_ALGORITHM_UNSPECIFIED":       0,
 		"SIGNATURE_ALGORITHM_ECDSA_WITH_SHA256": 1,
 		"SIGNATURE_ALGORITHM_ECDSA_WITH_SHA384": 2,
 		"SIGNATURE_ALGORITHM_ECDSA_WITH_SHA512": 3,
+		"SIGNATURE_ALGORITHM_OID":               4,
 	}
 )
 
@@ -75,11 +83,18 @@ func (SignatureAlgorithm) EnumDescriptor() ([]byte, []int) {
 }
 
 type SignedMessage struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	HeaderAndBody []byte                 `protobuf:"bytes,1,opt,name=header_and_body,json=headerAndBody,proto3" json:"header_and_body,omitempty"`
-	Signature     []byte                 `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Encoded header and body.
+	HeaderAndBody []byte `protobuf:"bytes,1,opt,name=header_and_body,json=headerAndBody,proto3" json:"header_and_body,omitempty"`
+	// Raw signature. The signature is computed over the concatenation of the
+	// header and body, and the optional associated data.
+	Signature []byte `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`
+	// Additional signatures over the same message with further algorithms.
+	// Each message type that uses them defines the label and the associated
+	// data of their signature input.
+	AdditionalSignatures []*AdditionalSignature `protobuf:"bytes,3,rep,name=additional_signatures,json=additionalSignatures,proto3" json:"additional_signatures,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *SignedMessage) Reset() {
@@ -126,20 +141,92 @@ func (x *SignedMessage) GetSignature() []byte {
 	return nil
 }
 
+func (x *SignedMessage) GetAdditionalSignatures() []*AdditionalSignature {
+	if x != nil {
+		return x.AdditionalSignatures
+	}
+	return nil
+}
+
+type AdditionalSignature struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Encoded HeaderAndBody with the signature's own header and an empty
+	// body.
+	HeaderAndBody []byte `protobuf:"bytes,1,opt,name=header_and_body,json=headerAndBody,proto3" json:"header_and_body,omitempty"`
+	// Raw signature.
+	Signature     []byte `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AdditionalSignature) Reset() {
+	*x = AdditionalSignature{}
+	mi := &file_proto_crypto_v1_signed_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AdditionalSignature) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AdditionalSignature) ProtoMessage() {}
+
+func (x *AdditionalSignature) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_crypto_v1_signed_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AdditionalSignature.ProtoReflect.Descriptor instead.
+func (*AdditionalSignature) Descriptor() ([]byte, []int) {
+	return file_proto_crypto_v1_signed_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *AdditionalSignature) GetHeaderAndBody() []byte {
+	if x != nil {
+		return x.HeaderAndBody
+	}
+	return nil
+}
+
+func (x *AdditionalSignature) GetSignature() []byte {
+	if x != nil {
+		return x.Signature
+	}
+	return nil
+}
+
 type Header struct {
-	state                protoimpl.MessageState `protogen:"open.v1"`
-	SignatureAlgorithm   SignatureAlgorithm     `protobuf:"varint,1,opt,name=signature_algorithm,json=signatureAlgorithm,proto3,enum=proto.crypto.v1.SignatureAlgorithm" json:"signature_algorithm,omitempty"`
-	VerificationKeyId    []byte                 `protobuf:"bytes,2,opt,name=verification_key_id,json=verificationKeyId,proto3" json:"verification_key_id,omitempty"`
-	Timestamp            *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
-	Metadata             []byte                 `protobuf:"bytes,4,opt,name=metadata,proto3" json:"metadata,omitempty"`
-	AssociatedDataLength int32                  `protobuf:"varint,5,opt,name=associated_data_length,json=associatedDataLength,proto3" json:"associated_data_length,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Algorithm used to compute the signature.
+	SignatureAlgorithm SignatureAlgorithm `protobuf:"varint,1,opt,name=signature_algorithm,json=signatureAlgorithm,proto3,enum=proto.crypto.v1.SignatureAlgorithm" json:"signature_algorithm,omitempty"`
+	// Optional arbitrary per-protocol key identifier.
+	VerificationKeyId []byte `protobuf:"bytes,2,opt,name=verification_key_id,json=verificationKeyId,proto3" json:"verification_key_id,omitempty"`
+	// Optional signature creation timestamp.
+	Timestamp *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
+	// Optional arbitrary per-protocol metadata.
+	Metadata []byte `protobuf:"bytes,4,opt,name=metadata,proto3" json:"metadata,omitempty"`
+	// Length of associated data that is covered by the signature, but is not
+	// included in the header and body. This is zero, if no associated data is
+	// covered by the signature.
+	AssociatedDataLength int32 `protobuf:"varint,5,opt,name=associated_data_length,json=associatedDataLength,proto3" json:"associated_data_length,omitempty"`
+	// DER encoded signature algorithm OID. Set if and only if
+	// signature_algorithm is SIGNATURE_ALGORITHM_OID.
+	SignatureAlgorithmOid []byte `protobuf:"bytes,6,opt,name=signature_algorithm_oid,json=signatureAlgorithmOid,proto3" json:"signature_algorithm_oid,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *Header) Reset() {
 	*x = Header{}
-	mi := &file_proto_crypto_v1_signed_proto_msgTypes[1]
+	mi := &file_proto_crypto_v1_signed_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -151,7 +238,7 @@ func (x *Header) String() string {
 func (*Header) ProtoMessage() {}
 
 func (x *Header) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_crypto_v1_signed_proto_msgTypes[1]
+	mi := &file_proto_crypto_v1_signed_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -164,7 +251,7 @@ func (x *Header) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Header.ProtoReflect.Descriptor instead.
 func (*Header) Descriptor() ([]byte, []int) {
-	return file_proto_crypto_v1_signed_proto_rawDescGZIP(), []int{1}
+	return file_proto_crypto_v1_signed_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Header) GetSignatureAlgorithm() SignatureAlgorithm {
@@ -202,17 +289,28 @@ func (x *Header) GetAssociatedDataLength() int32 {
 	return 0
 }
 
+func (x *Header) GetSignatureAlgorithmOid() []byte {
+	if x != nil {
+		return x.SignatureAlgorithmOid
+	}
+	return nil
+}
+
+// Low-level representation of HeaderAndBody used for signature computation
+// input. This should not be used by external code.
 type HeaderAndBody struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Header        []byte                 `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
-	Body          []byte                 `protobuf:"bytes,2,opt,name=body,proto3" json:"body,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Enocded header suitable for signature computation.
+	Header []byte `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	// Raw payload suitable for signature computation.
+	Body          []byte `protobuf:"bytes,2,opt,name=body,proto3" json:"body,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *HeaderAndBody) Reset() {
 	*x = HeaderAndBody{}
-	mi := &file_proto_crypto_v1_signed_proto_msgTypes[2]
+	mi := &file_proto_crypto_v1_signed_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -224,7 +322,7 @@ func (x *HeaderAndBody) String() string {
 func (*HeaderAndBody) ProtoMessage() {}
 
 func (x *HeaderAndBody) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_crypto_v1_signed_proto_msgTypes[2]
+	mi := &file_proto_crypto_v1_signed_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -237,7 +335,7 @@ func (x *HeaderAndBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeaderAndBody.ProtoReflect.Descriptor instead.
 func (*HeaderAndBody) Descriptor() ([]byte, []int) {
-	return file_proto_crypto_v1_signed_proto_rawDescGZIP(), []int{2}
+	return file_proto_crypto_v1_signed_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *HeaderAndBody) GetHeader() []byte {
@@ -258,24 +356,30 @@ var File_proto_crypto_v1_signed_proto protoreflect.FileDescriptor
 
 const file_proto_crypto_v1_signed_proto_rawDesc = "" +
 	"\n" +
-	"\x1cproto/crypto/v1/signed.proto\x12\x0fproto.crypto.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"U\n" +
+	"\x1cproto/crypto/v1/signed.proto\x12\x0fproto.crypto.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xb0\x01\n" +
 	"\rSignedMessage\x12&\n" +
 	"\x0fheader_and_body\x18\x01 \x01(\fR\rheaderAndBody\x12\x1c\n" +
-	"\tsignature\x18\x02 \x01(\fR\tsignature\"\x9a\x02\n" +
+	"\tsignature\x18\x02 \x01(\fR\tsignature\x12Y\n" +
+	"\x15additional_signatures\x18\x03 \x03(\v2$.proto.crypto.v1.AdditionalSignatureR\x14additionalSignatures\"[\n" +
+	"\x13AdditionalSignature\x12&\n" +
+	"\x0fheader_and_body\x18\x01 \x01(\fR\rheaderAndBody\x12\x1c\n" +
+	"\tsignature\x18\x02 \x01(\fR\tsignature\"\xd2\x02\n" +
 	"\x06Header\x12T\n" +
 	"\x13signature_algorithm\x18\x01 \x01(\x0e2#.proto.crypto.v1.SignatureAlgorithmR\x12signatureAlgorithm\x12.\n" +
 	"\x13verification_key_id\x18\x02 \x01(\fR\x11verificationKeyId\x128\n" +
 	"\ttimestamp\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\ttimestamp\x12\x1a\n" +
 	"\bmetadata\x18\x04 \x01(\fR\bmetadata\x124\n" +
-	"\x16associated_data_length\x18\x05 \x01(\x05R\x14associatedDataLength\";\n" +
+	"\x16associated_data_length\x18\x05 \x01(\x05R\x14associatedDataLength\x126\n" +
+	"\x17signature_algorithm_oid\x18\x06 \x01(\fR\x15signatureAlgorithmOid\";\n" +
 	"\rHeaderAndBody\x12\x16\n" +
 	"\x06header\x18\x01 \x01(\fR\x06header\x12\x12\n" +
-	"\x04body\x18\x02 \x01(\fR\x04body*\xba\x01\n" +
+	"\x04body\x18\x02 \x01(\fR\x04body*\xd7\x01\n" +
 	"\x12SignatureAlgorithm\x12#\n" +
 	"\x1fSIGNATURE_ALGORITHM_UNSPECIFIED\x10\x00\x12)\n" +
 	"%SIGNATURE_ALGORITHM_ECDSA_WITH_SHA256\x10\x01\x12)\n" +
 	"%SIGNATURE_ALGORITHM_ECDSA_WITH_SHA384\x10\x02\x12)\n" +
-	"%SIGNATURE_ALGORITHM_ECDSA_WITH_SHA512\x10\x03B.Z,github.com/scionproto/scion/pkg/proto/cryptob\x06proto3"
+	"%SIGNATURE_ALGORITHM_ECDSA_WITH_SHA512\x10\x03\x12\x1b\n" +
+	"\x17SIGNATURE_ALGORITHM_OID\x10\x04B.Z,github.com/scionproto/scion/pkg/proto/cryptob\x06proto3"
 
 var (
 	file_proto_crypto_v1_signed_proto_rawDescOnce sync.Once
@@ -290,22 +394,24 @@ func file_proto_crypto_v1_signed_proto_rawDescGZIP() []byte {
 }
 
 var file_proto_crypto_v1_signed_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_proto_crypto_v1_signed_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_proto_crypto_v1_signed_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_proto_crypto_v1_signed_proto_goTypes = []any{
 	(SignatureAlgorithm)(0),       // 0: proto.crypto.v1.SignatureAlgorithm
 	(*SignedMessage)(nil),         // 1: proto.crypto.v1.SignedMessage
-	(*Header)(nil),                // 2: proto.crypto.v1.Header
-	(*HeaderAndBody)(nil),         // 3: proto.crypto.v1.HeaderAndBody
-	(*timestamppb.Timestamp)(nil), // 4: google.protobuf.Timestamp
+	(*AdditionalSignature)(nil),   // 2: proto.crypto.v1.AdditionalSignature
+	(*Header)(nil),                // 3: proto.crypto.v1.Header
+	(*HeaderAndBody)(nil),         // 4: proto.crypto.v1.HeaderAndBody
+	(*timestamppb.Timestamp)(nil), // 5: google.protobuf.Timestamp
 }
 var file_proto_crypto_v1_signed_proto_depIdxs = []int32{
-	0, // 0: proto.crypto.v1.Header.signature_algorithm:type_name -> proto.crypto.v1.SignatureAlgorithm
-	4, // 1: proto.crypto.v1.Header.timestamp:type_name -> google.protobuf.Timestamp
-	2, // [2:2] is the sub-list for method output_type
-	2, // [2:2] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	2, // 0: proto.crypto.v1.SignedMessage.additional_signatures:type_name -> proto.crypto.v1.AdditionalSignature
+	0, // 1: proto.crypto.v1.Header.signature_algorithm:type_name -> proto.crypto.v1.SignatureAlgorithm
+	5, // 2: proto.crypto.v1.Header.timestamp:type_name -> google.protobuf.Timestamp
+	3, // [3:3] is the sub-list for method output_type
+	3, // [3:3] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_proto_crypto_v1_signed_proto_init() }
@@ -319,7 +425,7 @@ func file_proto_crypto_v1_signed_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_crypto_v1_signed_proto_rawDesc), len(file_proto_crypto_v1_signed_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   3,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

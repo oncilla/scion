@@ -27,9 +27,17 @@ message PathSegmentExtensions {
     HiddenPathExtension hidden_path = 2;
     // Optional discovery extension.
     DiscoveryExtension discovery = 3;
+    // Algorithms the AS signed the entry with, primary included.
+    SignatureManifest signature_algorithms = 4;
 
     // Optional digests of detached extensions.
     DigestExtension digests = 1000;
+}
+
+// SignatureManifest lists the signature algorithms of an AS entry.
+message SignatureManifest {
+    // DER encoded signature algorithm OIDs.
+    repeated bytes algorithms = 1;
 }
 
 message HiddenPathExtension {

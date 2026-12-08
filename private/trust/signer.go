@@ -20,6 +20,7 @@ import (
 	"crypto"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"fmt"
 	"time"
 
@@ -32,14 +33,18 @@ import (
 	cryptopb "github.com/scionproto/scion/pkg/proto/crypto"
 	"github.com/scionproto/scion/pkg/scrypto/cms/protocol"
 	"github.com/scionproto/scion/pkg/scrypto/cppki"
+	"github.com/scionproto/scion/pkg/scrypto/sigalg"
 	"github.com/scionproto/scion/pkg/scrypto/signed"
 	"github.com/scionproto/scion/private/trust/internal/metrics"
 )
 
 // Signer is used to sign control plane messages with the AS private key.
 type Signer struct {
-	PrivateKey    crypto.Signer
-	Algorithm     signed.SignatureAlgorithm
+	PrivateKey crypto.Signer
+	Algorithm  signed.SignatureAlgorithm
+	// AlgorithmOID is the signature algorithm of the key (see
+	// sigalg.ForPublicKey).
+	AlgorithmOID  asn1.ObjectIdentifier
 	IA            addr.IA
 	Subject       pkix.Name
 	Chain         []*x509.Certificate
@@ -48,6 +53,16 @@ type Signer struct {
 	TRCID         cppki.TRCID
 	ChainValidity cppki.Validity
 	InGrace       bool
+
+	// LatestTRC is the latest active TRC of the ISD. Its policy determines
+	// which signatures the AS must provide.
+	LatestTRC cppki.TRC
+	// ChainPath is Chain extended with the root certificate.
+	ChainPath []*x509.Certificate
+	// KeyIDTRCHasPolicy indicates that the TRC referenced by TRCID has a
+	// signatureAlgorithms field. This is the case once the key ID is no
+	// longer pinned to TRC N (see pinnedTRC).
+	KeyIDTRCHasPolicy bool
 }
 
 // Sign signs the message with the associated data and returns a SignedMessage protobuf payload. The
@@ -65,23 +80,12 @@ func (s Signer) Sign(
 		return nil, err
 	}
 
-	id := &cppb.VerificationKeyID{
-		IsdAs:        uint64(s.IA),
-		TrcBase:      uint64(s.TRCID.Base),   // nolint - name from published protobuf
-		TrcSerial:    uint64(s.TRCID.Serial), // nolint - name from published protobuf
-		SubjectKeyId: s.SubjectKeyID,
-	}
-	rawID, err := proto.Marshal(id)
+	hdr, err := s.header(s.TRCID, s.Algorithm == signed.SignatureAlgorithmOID, now)
 	if err != nil {
 		metrics.Signer.Sign(l.WithResult(metrics.ErrInternal)).Inc()
-		return nil, serrors.Wrap("packing verification_key_id", err)
+		return nil, err
 	}
-	hdr := signed.Header{
-		SignatureAlgorithm:   s.Algorithm,
-		VerificationKeyID:    rawID,
-		Timestamp:            now,
-		AssociatedDataLength: associatedDataLen(associatedData...),
-	}
+	hdr.AssociatedDataLength = associatedDataLen(associatedData...)
 	signedMsg, err := signed.Sign(hdr, msg, s.PrivateKey, associatedData...)
 	if err != nil {
 		metrics.Signer.Sign(l.WithResult(metrics.ErrInternal)).Inc()
@@ -89,6 +93,81 @@ func (s Signer) Sign(
 	}
 	metrics.Signer.Sign(l.WithResult(metrics.Success)).Inc()
 	return signedMsg, nil
+}
+
+// header creates the signed message header with the key ID referencing the
+// given TRC. If useOID is set, the algorithm is encoded as
+// SIGNATURE_ALGORITHM_OID, otherwise the legacy enum value is used.
+func (s Signer) header(trcID cppki.TRCID, useOID bool, now time.Time) (signed.Header, error) {
+	id := &cppb.VerificationKeyID{
+		IsdAs:        uint64(s.IA),
+		TrcBase:      uint64(trcID.Base),   // nolint - name from published protobuf
+		TrcSerial:    uint64(trcID.Serial), // nolint - name from published protobuf
+		SubjectKeyId: s.SubjectKeyID,
+	}
+	rawID, err := proto.Marshal(id)
+	if err != nil {
+		return signed.Header{}, serrors.Wrap("packing verification_key_id", err)
+	}
+	hdr := signed.Header{
+		SignatureAlgorithm: s.Algorithm,
+		VerificationKeyID:  rawID,
+		Timestamp:          now,
+	}
+	if useOID || s.Algorithm == signed.SignatureAlgorithmOID {
+		oid := s.AlgorithmOID
+		if oid == nil {
+			if oid, err = sigalg.ForPublicKey(s.PrivateKey.Public()); err != nil {
+				return signed.Header{}, err
+			}
+		}
+		hdr.SignatureAlgorithm = signed.SignatureAlgorithmOID
+		hdr.SignatureAlgorithmOID = oid
+	}
+	return hdr, nil
+}
+
+// Key returns the private key.
+func (s Signer) Key() crypto.Signer {
+	return s.PrivateKey
+}
+
+// SignatureAlgorithm returns the signature algorithm of the key.
+func (s Signer) SignatureAlgorithm() asn1.ObjectIdentifier {
+	if s.AlgorithmOID != nil {
+		return s.AlgorithmOID
+	}
+	oid, _ := sigalg.ForPublicKey(s.PrivateKey.Public())
+	return oid
+}
+
+// EntryHeader returns the header for a signature on a multi-signed message.
+//
+// The primary signature references the TRC in TRCID (pinned to TRC N while it
+// is valid, see SignerGen) and uses the legacy algorithm encoding unless v2
+// is set. Additional signatures reference the latest TRC, which contains the
+// root of their chain, and always use SIGNATURE_ALGORITHM_OID.
+func (s Signer) EntryHeader(ctx context.Context, primary, v2 bool) (signed.Header, error) {
+	now := time.Now()
+	if err := s.validate(ctx, now); err != nil {
+		return signed.Header{}, err
+	}
+	if primary {
+		return s.header(s.TRCID, v2, now)
+	}
+	trcID := s.LatestTRC.ID
+	if trcID == (cppki.TRCID{}) {
+		trcID = s.TRCID
+	}
+	return s.header(trcID, true, now)
+}
+
+// LegacyPrimary reports whether this signer produces legacy primary
+// signatures: the key ID is pinned to a TRC without a signatureAlgorithms
+// field (draft-15 relying parties may still exist), and the key has a legacy
+// enum value.
+func (s Signer) LegacyPrimary() bool {
+	return !s.KeyIDTRCHasPolicy && s.Algorithm != signed.SignatureAlgorithmOID
 }
 
 // SignCMS signs the message and returns a CMS/PKCS7 encoded payload.

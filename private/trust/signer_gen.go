@@ -19,11 +19,13 @@ import (
 	"context"
 	"crypto"
 	"crypto/x509"
+	"slices"
 	"time"
 
 	"github.com/scionproto/scion/pkg/addr"
 	"github.com/scionproto/scion/pkg/private/serrors"
 	"github.com/scionproto/scion/pkg/scrypto/cppki"
+	"github.com/scionproto/scion/pkg/scrypto/sigalg"
 	"github.com/scionproto/scion/pkg/scrypto/signed"
 	"github.com/scionproto/scion/private/trust/internal/metrics"
 )
@@ -67,9 +69,15 @@ func (s SignerGen) Generate(ctx context.Context) ([]Signer, error) {
 		return nil, serrors.Wrap("loading TRC", err)
 	}
 
+	keyIDTRC, err := pinnedTRC(ctx, s.DB, trcs[0].TRC, time.Now())
+	if err != nil {
+		metrics.Signer.Generate(l.WithResult(metrics.ErrDB)).Inc()
+		return nil, serrors.Wrap("determining TRC for key ID", err)
+	}
+
 	var bests []Signer
 	for _, key := range keys {
-		signer, err := s.bestForKey(ctx, key, trcs)
+		signer, err := s.bestForKey(ctx, key, trcs, keyIDTRC)
 		if err != nil {
 			metrics.Signer.Generate(l.WithResult(metrics.ErrDB)).Inc()
 			return nil, err
@@ -91,6 +99,7 @@ func (s *SignerGen) bestForKey(
 	ctx context.Context,
 	key crypto.Signer,
 	trcs []cppki.SignedTRC,
+	keyIDTRC cppki.TRC,
 ) (*Signer, error) {
 	// FIXME(roosd): We currently take the sha1 sum of the public key.
 	// The final implementation needs to be smarter than that, but this
@@ -102,6 +111,10 @@ func (s *SignerGen) bestForKey(
 		return nil, nil
 	}
 	algo, err := signed.SelectSignatureAlgorithm(key.Public())
+	if err != nil {
+		return nil, err
+	}
+	algoOID, err := sigalg.ForPublicKey(key.Public())
 	if err != nil {
 		return nil, err
 	}
@@ -145,15 +158,23 @@ func (s *SignerGen) bestForKey(
 			trcs[1].TRC.Validity.NotAfter,
 		)
 	}
+	path, err := chainPath(chain, trcs)
+	if err != nil {
+		return nil, err
+	}
 	return &Signer{
-		PrivateKey:   key,
-		Algorithm:    algo,
-		IA:           s.IA,
-		TRCID:        trcs[0].TRC.ID,
-		Subject:      chain[0].Subject,
-		Chain:        chain,
-		SubjectKeyID: chain[0].SubjectKeyId,
-		Expiration:   expiry,
+		PrivateKey:        key,
+		Algorithm:         algo,
+		AlgorithmOID:      algoOID,
+		IA:                s.IA,
+		TRCID:             keyIDTRC.ID,
+		LatestTRC:         trcs[0].TRC,
+		ChainPath:         path,
+		KeyIDTRCHasPolicy: keyIDTRC.HasAlgorithmPolicy(),
+		Subject:           chain[0].Subject,
+		Chain:             chain,
+		SubjectKeyID:      chain[0].SubjectKeyId,
+		Expiration:        expiry,
 		ChainValidity: cppki.Validity{
 			NotBefore: chain[0].NotBefore,
 			NotAfter:  chain[0].NotAfter,
@@ -194,4 +215,61 @@ func minTime(a, b time.Time) time.Time {
 		return a
 	}
 	return b
+}
+
+// pinnedTRC returns the TRC that signers reference in their key IDs: the
+// newest TRC of the ISD without a signatureAlgorithms field (TRC N), as long
+// as it has not expired, and the latest TRC otherwise.
+//
+// Draft-15 relying parties cannot verify TRCs with a signatureAlgorithms
+// field, and they reject any signature whose key ID references a TRC they
+// cannot get. Pinning the key ID to TRC N keeps their view working while it
+// is valid. Upgraded verifiers ignore the serial for chain validation, so the
+// pin is harmless for them. For ISDs that never adopt the field, TRC N is the
+// latest TRC, and nothing changes.
+//
+// Only TRCs of the same base as the latest TRC are considered.
+func pinnedTRC(ctx context.Context, db DB, latest cppki.TRC, now time.Time) (cppki.TRC, error) {
+	if !latest.HasAlgorithmPolicy() {
+		return latest, nil
+	}
+	for serial := latest.ID.Serial - 1; serial >= latest.ID.Base && serial > 0; serial-- {
+		trc, err := db.SignedTRC(ctx, cppki.TRCID{
+			ISD:    latest.ID.ISD,
+			Base:   latest.ID.Base,
+			Serial: serial,
+		})
+		if err != nil {
+			return cppki.TRC{}, err
+		}
+		if trc.IsZero() {
+			// Gap in the local TRC store; we cannot determine TRC N.
+			return latest, nil
+		}
+		if trc.TRC.HasAlgorithmPolicy() {
+			continue
+		}
+		if !now.Before(trc.TRC.Validity.NotAfter) {
+			return latest, nil
+		}
+		return trc.TRC, nil
+	}
+	return latest, nil
+}
+
+// chainPath returns the chain extended with the root certificate it verifies
+// against in one of the TRCs.
+func chainPath(chain []*x509.Certificate, trcs []cppki.SignedTRC) ([]*x509.Certificate, error) {
+	for _, trc := range trcs {
+		roots, err := trc.TRC.RootCerts()
+		if err != nil {
+			return nil, err
+		}
+		for _, root := range roots {
+			if chain[1].CheckSignatureFrom(root) == nil {
+				return append(slices.Clone(chain), root), nil
+			}
+		}
+	}
+	return nil, serrors.New("no root certificate for chain")
 }

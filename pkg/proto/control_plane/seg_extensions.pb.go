@@ -25,10 +25,14 @@ const (
 type LinkType int32
 
 const (
+	// Unspecified link type.
 	LinkType_LINK_TYPE_UNSPECIFIED LinkType = 0
-	LinkType_LINK_TYPE_DIRECT      LinkType = 1
-	LinkType_LINK_TYPE_MULTI_HOP   LinkType = 2
-	LinkType_LINK_TYPE_OPEN_NET    LinkType = 3
+	// Direct physical connection.
+	LinkType_LINK_TYPE_DIRECT LinkType = 1
+	// Connection with local routing/switching.
+	LinkType_LINK_TYPE_MULTI_HOP LinkType = 2
+	// Connection overlayed over publicly routed Internet.
+	LinkType_LINK_TYPE_OPEN_NET LinkType = 3
 )
 
 // Enum value maps for LinkType.
@@ -75,11 +79,17 @@ func (LinkType) EnumDescriptor() ([]byte, []int) {
 }
 
 type PathSegmentExtensions struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	StaticInfo    *StaticInfoExtension   `protobuf:"bytes,1,opt,name=static_info,json=staticInfo,proto3" json:"static_info,omitempty"`
-	HiddenPath    *HiddenPathExtension   `protobuf:"bytes,2,opt,name=hidden_path,json=hiddenPath,proto3" json:"hidden_path,omitempty"`
-	Discovery     *DiscoveryExtension    `protobuf:"bytes,3,opt,name=discovery,proto3" json:"discovery,omitempty"`
-	Digests       *DigestExtension       `protobuf:"bytes,1000,opt,name=digests,proto3" json:"digests,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Optional static info extension.
+	StaticInfo *StaticInfoExtension `protobuf:"bytes,1,opt,name=static_info,json=staticInfo,proto3" json:"static_info,omitempty"`
+	// Optional hidden path extension.
+	HiddenPath *HiddenPathExtension `protobuf:"bytes,2,opt,name=hidden_path,json=hiddenPath,proto3" json:"hidden_path,omitempty"`
+	// Optional discovery extension.
+	Discovery *DiscoveryExtension `protobuf:"bytes,3,opt,name=discovery,proto3" json:"discovery,omitempty"`
+	// Algorithms the AS signed the entry with, primary included.
+	SignatureAlgorithms *SignatureManifest `protobuf:"bytes,4,opt,name=signature_algorithms,json=signatureAlgorithms,proto3" json:"signature_algorithms,omitempty"`
+	// Optional digests of detached extensions.
+	Digests       *DigestExtension `protobuf:"bytes,1000,opt,name=digests,proto3" json:"digests,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -135,6 +145,13 @@ func (x *PathSegmentExtensions) GetDiscovery() *DiscoveryExtension {
 	return nil
 }
 
+func (x *PathSegmentExtensions) GetSignatureAlgorithms() *SignatureManifest {
+	if x != nil {
+		return x.SignatureAlgorithms
+	}
+	return nil
+}
+
 func (x *PathSegmentExtensions) GetDigests() *DigestExtension {
 	if x != nil {
 		return x.Digests
@@ -142,16 +159,63 @@ func (x *PathSegmentExtensions) GetDigests() *DigestExtension {
 	return nil
 }
 
+// SignatureManifest lists the signature algorithms of an AS entry.
+type SignatureManifest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// DER encoded signature algorithm OIDs.
+	Algorithms    [][]byte `protobuf:"bytes,1,rep,name=algorithms,proto3" json:"algorithms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SignatureManifest) Reset() {
+	*x = SignatureManifest{}
+	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SignatureManifest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SignatureManifest) ProtoMessage() {}
+
+func (x *SignatureManifest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SignatureManifest.ProtoReflect.Descriptor instead.
+func (*SignatureManifest) Descriptor() ([]byte, []int) {
+	return file_proto_control_plane_v1_seg_extensions_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *SignatureManifest) GetAlgorithms() [][]byte {
+	if x != nil {
+		return x.Algorithms
+	}
+	return nil
+}
+
 type HiddenPathExtension struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	IsHidden      bool                   `protobuf:"varint,1,opt,name=is_hidden,json=isHidden,proto3" json:"is_hidden,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Indicate if this is a hidden path.
+	IsHidden      bool `protobuf:"varint,1,opt,name=is_hidden,json=isHidden,proto3" json:"is_hidden,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *HiddenPathExtension) Reset() {
 	*x = HiddenPathExtension{}
-	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[1]
+	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -163,7 +227,7 @@ func (x *HiddenPathExtension) String() string {
 func (*HiddenPathExtension) ProtoMessage() {}
 
 func (x *HiddenPathExtension) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[1]
+	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -176,7 +240,7 @@ func (x *HiddenPathExtension) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HiddenPathExtension.ProtoReflect.Descriptor instead.
 func (*HiddenPathExtension) Descriptor() ([]byte, []int) {
-	return file_proto_control_plane_v1_seg_extensions_proto_rawDescGZIP(), []int{1}
+	return file_proto_control_plane_v1_seg_extensions_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *HiddenPathExtension) GetIsHidden() bool {
@@ -187,20 +251,34 @@ func (x *HiddenPathExtension) GetIsHidden() bool {
 }
 
 type StaticInfoExtension struct {
-	state         protoimpl.MessageState     `protogen:"open.v1"`
-	Latency       *LatencyInfo               `protobuf:"bytes,1,opt,name=latency,proto3" json:"latency,omitempty"`
-	Bandwidth     *BandwidthInfo             `protobuf:"bytes,2,opt,name=bandwidth,proto3" json:"bandwidth,omitempty"`
-	Geo           map[uint64]*GeoCoordinates `protobuf:"bytes,3,rep,name=geo,proto3" json:"geo,omitempty" protobuf_key:"varint,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	LinkType      map[uint64]LinkType        `protobuf:"bytes,4,rep,name=link_type,json=linkType,proto3" json:"link_type,omitempty" protobuf_key:"varint,1,opt,name=key" protobuf_val:"varint,2,opt,name=value,enum=proto.control_plane.v1.LinkType"`
-	InternalHops  map[uint64]uint32          `protobuf:"bytes,5,rep,name=internal_hops,json=internalHops,proto3" json:"internal_hops,omitempty" protobuf_key:"varint,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
-	Note          string                     `protobuf:"bytes,6,opt,name=note,proto3" json:"note,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Approximate, lower-bound latency for paths based on this ASEntry.
+	Latency *LatencyInfo `protobuf:"bytes,1,opt,name=latency,proto3" json:"latency,omitempty"`
+	// Approximate, maximum bandwidth for paths based on this ASEntry.
+	Bandwidth *BandwidthInfo `protobuf:"bytes,2,opt,name=bandwidth,proto3" json:"bandwidth,omitempty"`
+	// Geographical coordinates describing the location of the routers for
+	// relevant interfaces of this AS. The key is the interface identifier.
+	Geo map[uint64]*GeoCoordinates `protobuf:"bytes,3,rep,name=geo,proto3" json:"geo,omitempty" protobuf_key:"varint,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Description of the underlying network for the inter-AS links, for the
+	// relevant interfaces of this AS. The key is the interface identifier.
+	LinkType map[uint64]LinkType `protobuf:"bytes,4,rep,name=link_type,json=linkType,proto3" json:"link_type,omitempty" protobuf_key:"varint,1,opt,name=key" protobuf_val:"varint,2,opt,name=value,enum=proto.control_plane.v1.LinkType"`
+	// Number of AS internal hops between the construction-egress and the
+	// relevant other interfaces. These are:
+	// - construction-ingress interface (if any)
+	// - sibling child interfaces,
+	// - core interfaces, at start or end of a segment
+	// - peer interfaces
+	// The key is the interface identifier of the other interface.
+	InternalHops map[uint64]uint32 `protobuf:"bytes,5,rep,name=internal_hops,json=internalHops,proto3" json:"internal_hops,omitempty" protobuf_key:"varint,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	// Generic note
+	Note          string `protobuf:"bytes,6,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StaticInfoExtension) Reset() {
 	*x = StaticInfoExtension{}
-	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[2]
+	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -212,7 +290,7 @@ func (x *StaticInfoExtension) String() string {
 func (*StaticInfoExtension) ProtoMessage() {}
 
 func (x *StaticInfoExtension) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[2]
+	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -225,7 +303,7 @@ func (x *StaticInfoExtension) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StaticInfoExtension.ProtoReflect.Descriptor instead.
 func (*StaticInfoExtension) Descriptor() ([]byte, []int) {
-	return file_proto_control_plane_v1_seg_extensions_proto_rawDescGZIP(), []int{2}
+	return file_proto_control_plane_v1_seg_extensions_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *StaticInfoExtension) GetLatency() *LatencyInfo {
@@ -270,18 +348,28 @@ func (x *StaticInfoExtension) GetNote() string {
 	return ""
 }
 
+// DiscoveryExtension contains information about reachable endpoints in the AS.
+// It should at least contain the endpoints that are directly rechable over the
+// local interface on which the beacon is sent out on. Note that it can also,
+// but not necessarily does, contain endpoints that are reachable over other
+// interfaces in the AS.
 type DiscoveryExtension struct {
-	state                     protoimpl.MessageState `protogen:"open.v1"`
-	Version                   uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
-	ControlServiceAddresses   []string               `protobuf:"bytes,2,rep,name=control_service_addresses,json=controlServiceAddresses,proto3" json:"control_service_addresses,omitempty"`
-	DiscoveryServiceAddresses []string               `protobuf:"bytes,3,rep,name=discovery_service_addresses,json=discoveryServiceAddresses,proto3" json:"discovery_service_addresses,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Version of the discovery extension. This is set to 1 for now.
+	Version uint32 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
+	// The address of the control services for this AS. The format is ip:port
+	// or [ip]:port for IPv6 addresses.
+	ControlServiceAddresses []string `protobuf:"bytes,2,rep,name=control_service_addresses,json=controlServiceAddresses,proto3" json:"control_service_addresses,omitempty"`
+	// The address of the control services for this AS. The format is ip:port
+	// or [ip]:port for IPv6 addresses.
+	DiscoveryServiceAddresses []string `protobuf:"bytes,3,rep,name=discovery_service_addresses,json=discoveryServiceAddresses,proto3" json:"discovery_service_addresses,omitempty"`
 	unknownFields             protoimpl.UnknownFields
 	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *DiscoveryExtension) Reset() {
 	*x = DiscoveryExtension{}
-	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[3]
+	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -293,7 +381,7 @@ func (x *DiscoveryExtension) String() string {
 func (*DiscoveryExtension) ProtoMessage() {}
 
 func (x *DiscoveryExtension) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[3]
+	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -306,7 +394,7 @@ func (x *DiscoveryExtension) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiscoveryExtension.ProtoReflect.Descriptor instead.
 func (*DiscoveryExtension) Descriptor() ([]byte, []int) {
-	return file_proto_control_plane_v1_seg_extensions_proto_rawDescGZIP(), []int{3}
+	return file_proto_control_plane_v1_seg_extensions_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *DiscoveryExtension) GetVersion() uint32 {
@@ -330,17 +418,35 @@ func (x *DiscoveryExtension) GetDiscoveryServiceAddresses() []string {
 	return nil
 }
 
+// LatencyInfo specifies approximate lower-bound latency values.
+// The separate intra and inter AS latency information allows to reconstruct
+// latency values for all paths (cross-over, shortcut, peering) based on this
+// ASEntry.
+// All values are in microseconds.
 type LatencyInfo struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Intra         map[uint64]uint32      `protobuf:"bytes,1,rep,name=intra,proto3" json:"intra,omitempty" protobuf_key:"varint,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
-	Inter         map[uint64]uint32      `protobuf:"bytes,2,rep,name=inter,proto3" json:"inter,omitempty" protobuf_key:"varint,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Latency between construction-egress interface and the relevant other
+	// interfaces. These are:
+	// - construction-ingress interface (if any)
+	// - sibling child interfaces,
+	// - core interfaces, at start or end of a segment
+	// - peer interfaces
+	// The key is the interface identifier of the other interface.
+	Intra map[uint64]uint32 `protobuf:"bytes,1,rep,name=intra,proto3" json:"intra,omitempty" protobuf_key:"varint,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	// Latency between the local interface and the interface in the neighbor AS
+	// for the relevant links. These are:
+	// - link at construction-egress interface (if any)
+	// - peer links
+	// The key is the interface identifier of the local interface associated
+	// with the link.
+	Inter         map[uint64]uint32 `protobuf:"bytes,2,rep,name=inter,proto3" json:"inter,omitempty" protobuf_key:"varint,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LatencyInfo) Reset() {
 	*x = LatencyInfo{}
-	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[4]
+	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -352,7 +458,7 @@ func (x *LatencyInfo) String() string {
 func (*LatencyInfo) ProtoMessage() {}
 
 func (x *LatencyInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[4]
+	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -365,7 +471,7 @@ func (x *LatencyInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LatencyInfo.ProtoReflect.Descriptor instead.
 func (*LatencyInfo) Descriptor() ([]byte, []int) {
-	return file_proto_control_plane_v1_seg_extensions_proto_rawDescGZIP(), []int{4}
+	return file_proto_control_plane_v1_seg_extensions_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *LatencyInfo) GetIntra() map[uint64]uint32 {
@@ -382,17 +488,35 @@ func (x *LatencyInfo) GetInter() map[uint64]uint32 {
 	return nil
 }
 
+// BandwidthInfo specifies approximate maximum link bandwidth.
+// The separate intra and inter AS bandwidth information allows to reconstruct
+// bandwidth values for all paths (cross-over, shortcut, peering) based on this
+// ASEntry.
+// All values are in Kbit/s.
 type BandwidthInfo struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Intra         map[uint64]uint64      `protobuf:"bytes,1,rep,name=intra,proto3" json:"intra,omitempty" protobuf_key:"varint,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
-	Inter         map[uint64]uint64      `protobuf:"bytes,2,rep,name=inter,proto3" json:"inter,omitempty" protobuf_key:"varint,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Bandwidth between construction-egress interface and the relevant other
+	// interfaces. These are:
+	// - construction-ingress interface (if any)
+	// - sibling child interfaces,
+	// - core interfaces, if this is the start of a segment, or the end of a core segment
+	// - peer interfaces
+	// The key is the interface identifier of the other interface.
+	Intra map[uint64]uint64 `protobuf:"bytes,1,rep,name=intra,proto3" json:"intra,omitempty" protobuf_key:"varint,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	// Bandwidth between the local interface and the interface in the neighbor AS
+	// for the relevant links. These are:
+	// - link at construction-egress interface (if any)
+	// - peer links
+	// The key is the interface identifier of the local interface associated
+	// with the link.
+	Inter         map[uint64]uint64 `protobuf:"bytes,2,rep,name=inter,proto3" json:"inter,omitempty" protobuf_key:"varint,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BandwidthInfo) Reset() {
 	*x = BandwidthInfo{}
-	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[5]
+	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -404,7 +528,7 @@ func (x *BandwidthInfo) String() string {
 func (*BandwidthInfo) ProtoMessage() {}
 
 func (x *BandwidthInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[5]
+	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -417,7 +541,7 @@ func (x *BandwidthInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BandwidthInfo.ProtoReflect.Descriptor instead.
 func (*BandwidthInfo) Descriptor() ([]byte, []int) {
-	return file_proto_control_plane_v1_seg_extensions_proto_rawDescGZIP(), []int{5}
+	return file_proto_control_plane_v1_seg_extensions_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *BandwidthInfo) GetIntra() map[uint64]uint64 {
@@ -435,17 +559,20 @@ func (x *BandwidthInfo) GetInter() map[uint64]uint64 {
 }
 
 type GeoCoordinates struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Latitude      float32                `protobuf:"fixed32,1,opt,name=latitude,proto3" json:"latitude,omitempty"`
-	Longitude     float32                `protobuf:"fixed32,2,opt,name=longitude,proto3" json:"longitude,omitempty"`
-	Address       string                 `protobuf:"bytes,3,opt,name=address,proto3" json:"address,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Latitude of the geographic coordinate, in the WGS 84 datum.
+	Latitude float32 `protobuf:"fixed32,1,opt,name=latitude,proto3" json:"latitude,omitempty"`
+	// Longitude of the geographic coordinate, in the WGS 84 datum.
+	Longitude float32 `protobuf:"fixed32,2,opt,name=longitude,proto3" json:"longitude,omitempty"`
+	// Civic address of the location.
+	Address       string `protobuf:"bytes,3,opt,name=address,proto3" json:"address,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GeoCoordinates) Reset() {
 	*x = GeoCoordinates{}
-	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[6]
+	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -457,7 +584,7 @@ func (x *GeoCoordinates) String() string {
 func (*GeoCoordinates) ProtoMessage() {}
 
 func (x *GeoCoordinates) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[6]
+	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -470,7 +597,7 @@ func (x *GeoCoordinates) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GeoCoordinates.ProtoReflect.Descriptor instead.
 func (*GeoCoordinates) Descriptor() ([]byte, []int) {
-	return file_proto_control_plane_v1_seg_extensions_proto_rawDescGZIP(), []int{6}
+	return file_proto_control_plane_v1_seg_extensions_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *GeoCoordinates) GetLatitude() float32 {
@@ -495,7 +622,21 @@ func (x *GeoCoordinates) GetAddress() string {
 }
 
 type DigestExtension struct {
-	state         protoimpl.MessageState  `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The digest of the detached EPIC extension. The hash input is defined as follows:
+	//
+	// input = totalLen ||
+	//         epic.Detached.AuthHopEntry ||
+	//         epic.Detached.AuthPeerEntries[0] ||
+	//         epic.Detached.AuthPeerEntries[1] ||
+	//         ...
+	//         epic.Detached.AuthPeerEntries[n-1]
+	//
+	// Here, 'n' denotes the number of peer entries.
+	//
+	// 'totalLen' is equal to (n+1), and therefore encodes the
+	// total number of authenticators used in the hash.
+	//
 	Epic          *DigestExtension_Digest `protobuf:"bytes,1000,opt,name=epic,proto3" json:"epic,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -503,7 +644,7 @@ type DigestExtension struct {
 
 func (x *DigestExtension) Reset() {
 	*x = DigestExtension{}
-	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[7]
+	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -515,7 +656,7 @@ func (x *DigestExtension) String() string {
 func (*DigestExtension) ProtoMessage() {}
 
 func (x *DigestExtension) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[7]
+	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -528,7 +669,7 @@ func (x *DigestExtension) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DigestExtension.ProtoReflect.Descriptor instead.
 func (*DigestExtension) Descriptor() ([]byte, []int) {
-	return file_proto_control_plane_v1_seg_extensions_proto_rawDescGZIP(), []int{7}
+	return file_proto_control_plane_v1_seg_extensions_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *DigestExtension) GetEpic() *DigestExtension_Digest {
@@ -539,7 +680,8 @@ func (x *DigestExtension) GetEpic() *DigestExtension_Digest {
 }
 
 type PathSegmentUnsignedExtensions struct {
-	state         protoimpl.MessageState              `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Optional EPIC extension.
 	Epic          *experimental.EPICDetachedExtension `protobuf:"bytes,1000,opt,name=epic,proto3" json:"epic,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -547,7 +689,7 @@ type PathSegmentUnsignedExtensions struct {
 
 func (x *PathSegmentUnsignedExtensions) Reset() {
 	*x = PathSegmentUnsignedExtensions{}
-	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[8]
+	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -559,7 +701,7 @@ func (x *PathSegmentUnsignedExtensions) String() string {
 func (*PathSegmentUnsignedExtensions) ProtoMessage() {}
 
 func (x *PathSegmentUnsignedExtensions) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[8]
+	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -572,7 +714,7 @@ func (x *PathSegmentUnsignedExtensions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PathSegmentUnsignedExtensions.ProtoReflect.Descriptor instead.
 func (*PathSegmentUnsignedExtensions) Descriptor() ([]byte, []int) {
-	return file_proto_control_plane_v1_seg_extensions_proto_rawDescGZIP(), []int{8}
+	return file_proto_control_plane_v1_seg_extensions_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *PathSegmentUnsignedExtensions) GetEpic() *experimental.EPICDetachedExtension {
@@ -583,15 +725,16 @@ func (x *PathSegmentUnsignedExtensions) GetEpic() *experimental.EPICDetachedExte
 }
 
 type DigestExtension_Digest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Digest        []byte                 `protobuf:"bytes,1,opt,name=digest,proto3" json:"digest,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Raw digest of the metadata.
+	Digest        []byte `protobuf:"bytes,1,opt,name=digest,proto3" json:"digest,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DigestExtension_Digest) Reset() {
 	*x = DigestExtension_Digest{}
-	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[16]
+	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -603,7 +746,7 @@ func (x *DigestExtension_Digest) String() string {
 func (*DigestExtension_Digest) ProtoMessage() {}
 
 func (x *DigestExtension_Digest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[16]
+	mi := &file_proto_control_plane_v1_seg_extensions_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -616,7 +759,7 @@ func (x *DigestExtension_Digest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DigestExtension_Digest.ProtoReflect.Descriptor instead.
 func (*DigestExtension_Digest) Descriptor() ([]byte, []int) {
-	return file_proto_control_plane_v1_seg_extensions_proto_rawDescGZIP(), []int{7, 0}
+	return file_proto_control_plane_v1_seg_extensions_proto_rawDescGZIP(), []int{8, 0}
 }
 
 func (x *DigestExtension_Digest) GetDigest() []byte {
@@ -630,14 +773,19 @@ var File_proto_control_plane_v1_seg_extensions_proto protoreflect.FileDescriptor
 
 const file_proto_control_plane_v1_seg_extensions_proto_rawDesc = "" +
 	"\n" +
-	"+proto/control_plane/v1/seg_extensions.proto\x12\x16proto.control_plane.v1\x1aAproto/control_plane/experimental/v1/seg_detached_extensions.proto\"\xc1\x02\n" +
+	"+proto/control_plane/v1/seg_extensions.proto\x12\x16proto.control_plane.v1\x1aAproto/control_plane/experimental/v1/seg_detached_extensions.proto\"\x9f\x03\n" +
 	"\x15PathSegmentExtensions\x12L\n" +
 	"\vstatic_info\x18\x01 \x01(\v2+.proto.control_plane.v1.StaticInfoExtensionR\n" +
 	"staticInfo\x12L\n" +
 	"\vhidden_path\x18\x02 \x01(\v2+.proto.control_plane.v1.HiddenPathExtensionR\n" +
 	"hiddenPath\x12H\n" +
-	"\tdiscovery\x18\x03 \x01(\v2*.proto.control_plane.v1.DiscoveryExtensionR\tdiscovery\x12B\n" +
-	"\adigests\x18\xe8\a \x01(\v2'.proto.control_plane.v1.DigestExtensionR\adigests\"2\n" +
+	"\tdiscovery\x18\x03 \x01(\v2*.proto.control_plane.v1.DiscoveryExtensionR\tdiscovery\x12\\\n" +
+	"\x14signature_algorithms\x18\x04 \x01(\v2).proto.control_plane.v1.SignatureManifestR\x13signatureAlgorithms\x12B\n" +
+	"\adigests\x18\xe8\a \x01(\v2'.proto.control_plane.v1.DigestExtensionR\adigests\"3\n" +
+	"\x11SignatureManifest\x12\x1e\n" +
+	"\n" +
+	"algorithms\x18\x01 \x03(\fR\n" +
+	"algorithms\"2\n" +
 	"\x13HiddenPathExtension\x12\x1b\n" +
 	"\tis_hidden\x18\x01 \x01(\bR\bisHidden\"\xb1\x05\n" +
 	"\x13StaticInfoExtension\x12=\n" +
@@ -711,51 +859,53 @@ func file_proto_control_plane_v1_seg_extensions_proto_rawDescGZIP() []byte {
 }
 
 var file_proto_control_plane_v1_seg_extensions_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_proto_control_plane_v1_seg_extensions_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_proto_control_plane_v1_seg_extensions_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_proto_control_plane_v1_seg_extensions_proto_goTypes = []any{
 	(LinkType)(0),                         // 0: proto.control_plane.v1.LinkType
 	(*PathSegmentExtensions)(nil),         // 1: proto.control_plane.v1.PathSegmentExtensions
-	(*HiddenPathExtension)(nil),           // 2: proto.control_plane.v1.HiddenPathExtension
-	(*StaticInfoExtension)(nil),           // 3: proto.control_plane.v1.StaticInfoExtension
-	(*DiscoveryExtension)(nil),            // 4: proto.control_plane.v1.DiscoveryExtension
-	(*LatencyInfo)(nil),                   // 5: proto.control_plane.v1.LatencyInfo
-	(*BandwidthInfo)(nil),                 // 6: proto.control_plane.v1.BandwidthInfo
-	(*GeoCoordinates)(nil),                // 7: proto.control_plane.v1.GeoCoordinates
-	(*DigestExtension)(nil),               // 8: proto.control_plane.v1.DigestExtension
-	(*PathSegmentUnsignedExtensions)(nil), // 9: proto.control_plane.v1.PathSegmentUnsignedExtensions
-	nil,                                   // 10: proto.control_plane.v1.StaticInfoExtension.GeoEntry
-	nil,                                   // 11: proto.control_plane.v1.StaticInfoExtension.LinkTypeEntry
-	nil,                                   // 12: proto.control_plane.v1.StaticInfoExtension.InternalHopsEntry
-	nil,                                   // 13: proto.control_plane.v1.LatencyInfo.IntraEntry
-	nil,                                   // 14: proto.control_plane.v1.LatencyInfo.InterEntry
-	nil,                                   // 15: proto.control_plane.v1.BandwidthInfo.IntraEntry
-	nil,                                   // 16: proto.control_plane.v1.BandwidthInfo.InterEntry
-	(*DigestExtension_Digest)(nil),        // 17: proto.control_plane.v1.DigestExtension.Digest
-	(*experimental.EPICDetachedExtension)(nil), // 18: proto.control_plane.experimental.v1.EPICDetachedExtension
+	(*SignatureManifest)(nil),             // 2: proto.control_plane.v1.SignatureManifest
+	(*HiddenPathExtension)(nil),           // 3: proto.control_plane.v1.HiddenPathExtension
+	(*StaticInfoExtension)(nil),           // 4: proto.control_plane.v1.StaticInfoExtension
+	(*DiscoveryExtension)(nil),            // 5: proto.control_plane.v1.DiscoveryExtension
+	(*LatencyInfo)(nil),                   // 6: proto.control_plane.v1.LatencyInfo
+	(*BandwidthInfo)(nil),                 // 7: proto.control_plane.v1.BandwidthInfo
+	(*GeoCoordinates)(nil),                // 8: proto.control_plane.v1.GeoCoordinates
+	(*DigestExtension)(nil),               // 9: proto.control_plane.v1.DigestExtension
+	(*PathSegmentUnsignedExtensions)(nil), // 10: proto.control_plane.v1.PathSegmentUnsignedExtensions
+	nil,                                   // 11: proto.control_plane.v1.StaticInfoExtension.GeoEntry
+	nil,                                   // 12: proto.control_plane.v1.StaticInfoExtension.LinkTypeEntry
+	nil,                                   // 13: proto.control_plane.v1.StaticInfoExtension.InternalHopsEntry
+	nil,                                   // 14: proto.control_plane.v1.LatencyInfo.IntraEntry
+	nil,                                   // 15: proto.control_plane.v1.LatencyInfo.InterEntry
+	nil,                                   // 16: proto.control_plane.v1.BandwidthInfo.IntraEntry
+	nil,                                   // 17: proto.control_plane.v1.BandwidthInfo.InterEntry
+	(*DigestExtension_Digest)(nil),        // 18: proto.control_plane.v1.DigestExtension.Digest
+	(*experimental.EPICDetachedExtension)(nil), // 19: proto.control_plane.experimental.v1.EPICDetachedExtension
 }
 var file_proto_control_plane_v1_seg_extensions_proto_depIdxs = []int32{
-	3,  // 0: proto.control_plane.v1.PathSegmentExtensions.static_info:type_name -> proto.control_plane.v1.StaticInfoExtension
-	2,  // 1: proto.control_plane.v1.PathSegmentExtensions.hidden_path:type_name -> proto.control_plane.v1.HiddenPathExtension
-	4,  // 2: proto.control_plane.v1.PathSegmentExtensions.discovery:type_name -> proto.control_plane.v1.DiscoveryExtension
-	8,  // 3: proto.control_plane.v1.PathSegmentExtensions.digests:type_name -> proto.control_plane.v1.DigestExtension
-	5,  // 4: proto.control_plane.v1.StaticInfoExtension.latency:type_name -> proto.control_plane.v1.LatencyInfo
-	6,  // 5: proto.control_plane.v1.StaticInfoExtension.bandwidth:type_name -> proto.control_plane.v1.BandwidthInfo
-	10, // 6: proto.control_plane.v1.StaticInfoExtension.geo:type_name -> proto.control_plane.v1.StaticInfoExtension.GeoEntry
-	11, // 7: proto.control_plane.v1.StaticInfoExtension.link_type:type_name -> proto.control_plane.v1.StaticInfoExtension.LinkTypeEntry
-	12, // 8: proto.control_plane.v1.StaticInfoExtension.internal_hops:type_name -> proto.control_plane.v1.StaticInfoExtension.InternalHopsEntry
-	13, // 9: proto.control_plane.v1.LatencyInfo.intra:type_name -> proto.control_plane.v1.LatencyInfo.IntraEntry
-	14, // 10: proto.control_plane.v1.LatencyInfo.inter:type_name -> proto.control_plane.v1.LatencyInfo.InterEntry
-	15, // 11: proto.control_plane.v1.BandwidthInfo.intra:type_name -> proto.control_plane.v1.BandwidthInfo.IntraEntry
-	16, // 12: proto.control_plane.v1.BandwidthInfo.inter:type_name -> proto.control_plane.v1.BandwidthInfo.InterEntry
-	17, // 13: proto.control_plane.v1.DigestExtension.epic:type_name -> proto.control_plane.v1.DigestExtension.Digest
-	18, // 14: proto.control_plane.v1.PathSegmentUnsignedExtensions.epic:type_name -> proto.control_plane.experimental.v1.EPICDetachedExtension
-	7,  // 15: proto.control_plane.v1.StaticInfoExtension.GeoEntry.value:type_name -> proto.control_plane.v1.GeoCoordinates
-	0,  // 16: proto.control_plane.v1.StaticInfoExtension.LinkTypeEntry.value:type_name -> proto.control_plane.v1.LinkType
-	17, // [17:17] is the sub-list for method output_type
-	17, // [17:17] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	4,  // 0: proto.control_plane.v1.PathSegmentExtensions.static_info:type_name -> proto.control_plane.v1.StaticInfoExtension
+	3,  // 1: proto.control_plane.v1.PathSegmentExtensions.hidden_path:type_name -> proto.control_plane.v1.HiddenPathExtension
+	5,  // 2: proto.control_plane.v1.PathSegmentExtensions.discovery:type_name -> proto.control_plane.v1.DiscoveryExtension
+	2,  // 3: proto.control_plane.v1.PathSegmentExtensions.signature_algorithms:type_name -> proto.control_plane.v1.SignatureManifest
+	9,  // 4: proto.control_plane.v1.PathSegmentExtensions.digests:type_name -> proto.control_plane.v1.DigestExtension
+	6,  // 5: proto.control_plane.v1.StaticInfoExtension.latency:type_name -> proto.control_plane.v1.LatencyInfo
+	7,  // 6: proto.control_plane.v1.StaticInfoExtension.bandwidth:type_name -> proto.control_plane.v1.BandwidthInfo
+	11, // 7: proto.control_plane.v1.StaticInfoExtension.geo:type_name -> proto.control_plane.v1.StaticInfoExtension.GeoEntry
+	12, // 8: proto.control_plane.v1.StaticInfoExtension.link_type:type_name -> proto.control_plane.v1.StaticInfoExtension.LinkTypeEntry
+	13, // 9: proto.control_plane.v1.StaticInfoExtension.internal_hops:type_name -> proto.control_plane.v1.StaticInfoExtension.InternalHopsEntry
+	14, // 10: proto.control_plane.v1.LatencyInfo.intra:type_name -> proto.control_plane.v1.LatencyInfo.IntraEntry
+	15, // 11: proto.control_plane.v1.LatencyInfo.inter:type_name -> proto.control_plane.v1.LatencyInfo.InterEntry
+	16, // 12: proto.control_plane.v1.BandwidthInfo.intra:type_name -> proto.control_plane.v1.BandwidthInfo.IntraEntry
+	17, // 13: proto.control_plane.v1.BandwidthInfo.inter:type_name -> proto.control_plane.v1.BandwidthInfo.InterEntry
+	18, // 14: proto.control_plane.v1.DigestExtension.epic:type_name -> proto.control_plane.v1.DigestExtension.Digest
+	19, // 15: proto.control_plane.v1.PathSegmentUnsignedExtensions.epic:type_name -> proto.control_plane.experimental.v1.EPICDetachedExtension
+	8,  // 16: proto.control_plane.v1.StaticInfoExtension.GeoEntry.value:type_name -> proto.control_plane.v1.GeoCoordinates
+	0,  // 17: proto.control_plane.v1.StaticInfoExtension.LinkTypeEntry.value:type_name -> proto.control_plane.v1.LinkType
+	18, // [18:18] is the sub-list for method output_type
+	18, // [18:18] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_proto_control_plane_v1_seg_extensions_proto_init() }
@@ -769,7 +919,7 @@ func file_proto_control_plane_v1_seg_extensions_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_control_plane_v1_seg_extensions_proto_rawDesc), len(file_proto_control_plane_v1_seg_extensions_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   17,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

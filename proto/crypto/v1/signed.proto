@@ -29,6 +29,8 @@ enum SignatureAlgorithm {
     SIGNATURE_ALGORITHM_ECDSA_WITH_SHA384 = 2;
     // ECDS with SHA512.
     SIGNATURE_ALGORITHM_ECDSA_WITH_SHA512 = 3;
+    // The algorithm is identified by Header.signature_algorithm_oid.
+    SIGNATURE_ALGORITHM_OID = 4;
 }
 
 message SignedMessage {
@@ -36,6 +38,18 @@ message SignedMessage {
     bytes header_and_body = 1;
     // Raw signature. The signature is computed over the concatenation of the
     // header and body, and the optional associated data.
+    bytes signature = 2;
+    // Additional signatures over the same message with further algorithms.
+    // Each message type that uses them defines the label and the associated
+    // data of their signature input.
+    repeated AdditionalSignature additional_signatures = 3;
+}
+
+message AdditionalSignature {
+    // Encoded HeaderAndBody with the signature's own header and an empty
+    // body.
+    bytes header_and_body = 1;
+    // Raw signature.
     bytes signature = 2;
 }
 
@@ -52,6 +66,9 @@ message Header {
     // included in the header and body. This is zero, if no associated data is
     // covered by the signature.
     int32 associated_data_length = 5;
+    // DER encoded signature algorithm OID. Set if and only if
+    // signature_algorithm is SIGNATURE_ALGORITHM_OID.
+    bytes signature_algorithm_oid = 6;
 }
 
 // Low-level representation of HeaderAndBody used for signature computation

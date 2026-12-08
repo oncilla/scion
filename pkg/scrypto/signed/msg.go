@@ -18,7 +18,8 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/rand"
-	"errors"
+	"crypto/x509"
+	"encoding/asn1"
 	"fmt"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 
 	"github.com/scionproto/scion/pkg/private/serrors"
 	cryptopb "github.com/scionproto/scion/pkg/proto/crypto"
+	"github.com/scionproto/scion/pkg/scrypto/sigalg"
 )
 
 // Header represents the signed message header.
@@ -42,6 +44,9 @@ type Header struct {
 	// AssociatedDataLength is the length of associated data that is covered
 	// by the signature, but is not included in the header and body.
 	AssociatedDataLength int
+	// SignatureAlgorithmOID identifies the algorithm if SignatureAlgorithm is
+	// SignatureAlgorithmOID. It must be empty otherwise.
+	SignatureAlgorithmOID asn1.ObjectIdentifier
 }
 
 // Message represents the signed message.
@@ -62,8 +67,52 @@ func Sign(hdr Header, body []byte, signer crypto.Signer,
 		return nil, serrors.New("header specifies a different associated data length",
 			"expected", hdr.AssociatedDataLength, "actual", l)
 	}
-	if err := checkPubKeyAlgo(hdr.SignatureAlgorithm, signer.Public()); err != nil {
+	rawHdrAndBody, err := encodeHeaderAndBody(hdr, body, signer.Public())
+	if err != nil {
 		return nil, err
+	}
+	input, hash, err := signatureInputForHeader(hdr, rawHdrAndBody, associatedData...)
+	if err != nil {
+		return nil, err
+	}
+	signature, err := signer.Sign(rand.Reader, input, hash)
+	if err != nil {
+		return nil, err
+	}
+	return &cryptopb.SignedMessage{
+		HeaderAndBody: rawHdrAndBody,
+		Signature:     signature,
+	}, nil
+}
+
+// EncodeHeaderAndBody returns the encoded HeaderAndBody as Sign creates it.
+// This allows callers to know the header_and_body before the signature is
+// created. The header algorithm is checked against the public key.
+func EncodeHeaderAndBody(hdr Header, body []byte, pub crypto.PublicKey) ([]byte, error) {
+	return encodeHeaderAndBody(hdr, body, pub)
+}
+
+// encodeHeaderAndBody checks that the header algorithm matches the key, and
+// returns the encoded HeaderAndBody.
+func encodeHeaderAndBody(hdr Header, body []byte, pub crypto.PublicKey) ([]byte, error) {
+	var rawOID []byte
+	if hdr.SignatureAlgorithm == SignatureAlgorithmOID {
+		if err := checkKeyMatches(hdr, pub); err != nil {
+			return nil, err
+		}
+		var err error
+		if rawOID, err = sigalg.Marshal(hdr.SignatureAlgorithmOID); err != nil {
+			return nil, err
+		}
+	} else {
+		if len(hdr.SignatureAlgorithmOID) != 0 {
+			return nil, serrors.New("signature algorithm OID set for legacy algorithm")
+		}
+		// Legacy enum values keep the draft-15 check: the key must be of
+		// the algorithm family; curve and hash are not bound.
+		if err := checkPubKeyAlgo(hdr.SignatureAlgorithm, pub); err != nil {
+			return nil, err
+		}
 	}
 	var ts *timestamppb.Timestamp
 	if !hdr.Timestamp.IsZero() {
@@ -71,11 +120,12 @@ func Sign(hdr Header, body []byte, signer crypto.Signer,
 	}
 
 	inputHdr := &cryptopb.Header{
-		SignatureAlgorithm:   hdr.SignatureAlgorithm.toPB(),
-		Metadata:             hdr.Metadata,
-		VerificationKeyId:    hdr.VerificationKeyID,
-		Timestamp:            ts,
-		AssociatedDataLength: int32(hdr.AssociatedDataLength),
+		SignatureAlgorithm:    hdr.SignatureAlgorithm.toPB(),
+		Metadata:              hdr.Metadata,
+		VerificationKeyId:     hdr.VerificationKeyID,
+		Timestamp:             ts,
+		AssociatedDataLength:  int32(hdr.AssociatedDataLength),
+		SignatureAlgorithmOid: rawOID,
 	}
 	rawHdr, err := proto.Marshal(inputHdr)
 	if err != nil {
@@ -89,15 +139,44 @@ func Sign(hdr Header, body []byte, signer crypto.Signer,
 	if err != nil {
 		return nil, serrors.Wrap("packing signature input", err)
 	}
-	input, algo := computeSignatureInput(hdr.SignatureAlgorithm, rawHdrAndBody, associatedData...)
-	signature, err := signer.Sign(rand.Reader, input, algo)
-	if err != nil {
-		return nil, err
+	return rawHdrAndBody, nil
+}
+
+// signatureInputForHeader computes the input that is passed to the
+// crypto.Signer, i.e., the digest for pre-hash algorithms and the full
+// message otherwise.
+func signatureInputForHeader(hdr Header, hdrAndBody []byte,
+	associatedData ...[]byte) ([]byte, crypto.Hash, error) {
+
+	if hdr.SignatureAlgorithm != SignatureAlgorithmOID {
+		input, hash := computeSignatureInput(hdr.SignatureAlgorithm, hdrAndBody,
+			associatedData...)
+		return input, hash, nil
 	}
-	return &cryptopb.SignedMessage{
-		HeaderAndBody: rawHdrAndBody,
-		Signature:     signature,
-	}, nil
+	hash, err := sigalg.Hash(hdr.SignatureAlgorithmOID)
+	if err != nil {
+		return nil, 0, err
+	}
+	input, _ := computeSignatureInputHash(hash, hdrAndBody, associatedData...)
+	return input, hash, nil
+}
+
+// checkKeyMatches checks that the algorithm in the header is the one that
+// belongs to the key.
+func checkKeyMatches(hdr Header, pub crypto.PublicKey) error {
+	want, err := hdr.AlgorithmOID()
+	if err != nil {
+		return err
+	}
+	keyAlgo, err := sigalg.ForPublicKey(pub)
+	if err != nil {
+		return err
+	}
+	if !keyAlgo.Equal(want) {
+		return serrors.New("signature algorithm does not match key",
+			"signature_algorithm", sigalg.Name(want), "key_algorithm", sigalg.Name(keyAlgo))
+	}
+	return nil
 }
 
 // Verify verifies the signed message.
@@ -115,20 +194,9 @@ func Verify(signed *cryptopb.SignedMessage, key crypto.PublicKey,
 		return nil, serrors.New("header specifies a different associated data length",
 			"expected", hdr.AssociatedDataLength, "actual", l)
 	}
-	if err := checkPubKeyAlgo(hdr.SignatureAlgorithm, key); err != nil {
+	if err := verifySignature(*hdr, key, signed.HeaderAndBody, signed.Signature,
+		associatedData...); err != nil {
 		return nil, err
-	}
-
-	input, _ := computeSignatureInput(hdr.SignatureAlgorithm, signed.HeaderAndBody,
-		associatedData...)
-
-	switch pub := key.(type) {
-	case *ecdsa.PublicKey:
-		if !ecdsa.VerifyASN1(pub, input, signed.Signature) {
-			return nil, errors.New("ECDSA verification failure")
-		}
-	default:
-		return nil, serrors.New("public key algorithm not implemented")
 	}
 	return &Message{
 		Header: *hdr,
@@ -136,10 +204,46 @@ func Verify(signed *cryptopb.SignedMessage, key crypto.PublicKey,
 	}, nil
 }
 
+// verifySignature verifies the signature with the algorithm from the header.
+// The header algorithm must be the one that belongs to the key. Verification
+// is delegated to crypto/x509 (see sigalg.Verify).
+func verifySignature(hdr Header, key crypto.PublicKey, hdrAndBody, signature []byte,
+	associatedData ...[]byte) error {
+
+	oid, err := hdr.AlgorithmOID()
+	if err != nil {
+		return err
+	}
+	msg, _ := computeSignatureInputHash(0, hdrAndBody, associatedData...)
+	if hdr.SignatureAlgorithm != SignatureAlgorithmOID {
+		// Legacy enum value: draft-15 behavior, the key must be of the
+		// algorithm family (ECDSA); curve and hash are not bound.
+		if err := checkPubKeyAlgo(hdr.SignatureAlgorithm, key); err != nil {
+			return err
+		}
+		algo, _ := sigalg.ToX509(oid)
+		c := &x509.Certificate{PublicKey: key}
+		if err := c.CheckSignature(algo, msg, signature); err != nil {
+			return serrors.Wrap("verifying signature", err, "algorithm", sigalg.Name(oid))
+		}
+		return nil
+	}
+	if err := sigalg.Verify(oid, key, msg, signature); err != nil {
+		return serrors.Wrap("verifying signature", err, "algorithm", sigalg.Name(oid))
+	}
+	return nil
+}
+
 func computeSignatureInput(algo SignatureAlgorithm, hdrAndBody []byte,
 	associatedData ...[]byte,
 ) ([]byte, crypto.Hash) {
-	hash := signatureAlgorithmDetails[algo].hash
+	return computeSignatureInputHash(signatureAlgorithmDetails[algo].hash, hdrAndBody,
+		associatedData...)
+}
+
+func computeSignatureInputHash(hash crypto.Hash, hdrAndBody []byte,
+	associatedData ...[]byte,
+) ([]byte, crypto.Hash) {
 	if hash == 0 {
 		input := make([]byte, len(hdrAndBody)+associatedDataLen(associatedData...))
 		copy(input, hdrAndBody)
@@ -217,12 +321,20 @@ func extractHeaderAndBody(signed *cryptopb.SignedMessage) (*Header, []byte, erro
 	if hdr.Timestamp != nil {
 		ts = hdr.Timestamp.AsTime()
 	}
+	var oid asn1.ObjectIdentifier
+	if len(hdr.SignatureAlgorithmOid) != 0 {
+		var err error
+		if oid, err = sigalg.Unmarshal(hdr.SignatureAlgorithmOid); err != nil {
+			return nil, nil, serrors.Wrap("parsing signature algorithm OID", err)
+		}
+	}
 	return &Header{
-		SignatureAlgorithm:   signatureAlgorithmFromPB(hdr.SignatureAlgorithm),
-		VerificationKeyID:    hdr.VerificationKeyId,
-		Timestamp:            ts,
-		Metadata:             hdr.Metadata,
-		AssociatedDataLength: int(hdr.AssociatedDataLength),
+		SignatureAlgorithm:    signatureAlgorithmFromPB(hdr.SignatureAlgorithm),
+		VerificationKeyID:     hdr.VerificationKeyId,
+		Timestamp:             ts,
+		Metadata:              hdr.Metadata,
+		AssociatedDataLength:  int(hdr.AssociatedDataLength),
+		SignatureAlgorithmOID: oid,
 	}, hdrAndBody.Body, nil
 }
 

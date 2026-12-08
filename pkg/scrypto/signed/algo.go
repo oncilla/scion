@@ -18,10 +18,13 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
+	"encoding/asn1"
 	"fmt"
 
 	"github.com/scionproto/scion/pkg/private/serrors"
 	pbcrypto "github.com/scionproto/scion/pkg/proto/crypto"
+	"github.com/scionproto/scion/pkg/scrypto/sigalg"
 )
 
 // List of supported signature algorithms
@@ -30,14 +33,24 @@ const (
 	ECDSAWithSHA256
 	ECDSAWithSHA384
 	ECDSAWithSHA512
+	// SignatureAlgorithmOID indicates that the algorithm is identified by
+	// the OID in the header (Header.SignatureAlgorithmOID).
+	SignatureAlgorithmOID
 )
 
 type SignatureAlgorithm int
 
 // SelectSignatureAlgorithm selects the signature algorithm based on the public
-// key algorithm.
+// key algorithm. For ECDSA keys, the legacy enum value is returned. For all
+// other keys, SignatureAlgorithmOID is returned, and the OID is the one
+// returned by sigalg.ForPublicKey.
 func SelectSignatureAlgorithm(pub crypto.PublicKey) (SignatureAlgorithm, error) {
 	switch p := pub.(type) {
+	case *mldsa.PublicKey:
+		if _, err := sigalg.ForPublicKey(p); err != nil {
+			return 0, err
+		}
+		return SignatureAlgorithmOID, nil
 	case *ecdsa.PublicKey:
 		switch p.Curve {
 		case elliptic.P256():
@@ -62,6 +75,8 @@ func signatureAlgorithmFromPB(a pbcrypto.SignatureAlgorithm) SignatureAlgorithm 
 		return ECDSAWithSHA384
 	case pbcrypto.SignatureAlgorithm_SIGNATURE_ALGORITHM_ECDSA_WITH_SHA512:
 		return ECDSAWithSHA512
+	case pbcrypto.SignatureAlgorithm_SIGNATURE_ALGORITHM_OID:
+		return SignatureAlgorithmOID
 	default:
 		return UnknownSignatureAlgorithm
 	}
@@ -75,6 +90,8 @@ func (a SignatureAlgorithm) toPB() pbcrypto.SignatureAlgorithm {
 		return pbcrypto.SignatureAlgorithm_SIGNATURE_ALGORITHM_ECDSA_WITH_SHA384
 	case ECDSAWithSHA512:
 		return pbcrypto.SignatureAlgorithm_SIGNATURE_ALGORITHM_ECDSA_WITH_SHA512
+	case SignatureAlgorithmOID:
+		return pbcrypto.SignatureAlgorithm_SIGNATURE_ALGORITHM_OID
 	default:
 		return pbcrypto.SignatureAlgorithm_SIGNATURE_ALGORITHM_UNSPECIFIED
 	}
@@ -97,6 +114,39 @@ var signatureAlgorithmDetails = map[SignatureAlgorithm]struct {
 	ECDSAWithSHA512: {name: "ECDSA-SHA512", pubKeyAlgo: pkECDSA, hash: crypto.SHA512},
 }
 
+// legacyOIDs maps the legacy enum values to the algorithm OIDs.
+var legacyOIDs = map[SignatureAlgorithm]asn1.ObjectIdentifier{
+	ECDSAWithSHA256: sigalg.ECDSAWithSHA256,
+	ECDSAWithSHA384: sigalg.ECDSAWithSHA384,
+	ECDSAWithSHA512: sigalg.ECDSAWithSHA512,
+}
+
+// AlgorithmOID returns the signature algorithm OID the header specifies.
+// Unknown and unspecified enum values are rejected, never treated as ECDSA.
+// For SignatureAlgorithmOID, the OID must be set; for the legacy enum values,
+// it must not be set.
+func (h Header) AlgorithmOID() (asn1.ObjectIdentifier, error) {
+	if h.SignatureAlgorithm == SignatureAlgorithmOID {
+		if len(h.SignatureAlgorithmOID) == 0 {
+			return nil, serrors.New("signature algorithm OID missing")
+		}
+		return h.SignatureAlgorithmOID, nil
+	}
+	oid, ok := legacyOIDs[h.SignatureAlgorithm]
+	if !ok {
+		return nil, serrors.New("unknown signature algorithm",
+			"signature_algorithm", h.SignatureAlgorithm)
+	}
+	if len(h.SignatureAlgorithmOID) != 0 {
+		return nil, serrors.New("signature algorithm OID set for legacy algorithm",
+			"signature_algorithm", h.SignatureAlgorithm)
+	}
+	return oid, nil
+}
+
 func (a SignatureAlgorithm) String() string {
+	if a == SignatureAlgorithmOID {
+		return "OID"
+	}
 	return signatureAlgorithmDetails[a].name
 }
