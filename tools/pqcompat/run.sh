@@ -20,6 +20,7 @@ OUT=$(cd "$OUT" && pwd)
 
 if [ -z "${OLD:-}" ]; then
     OLD=$(mktemp -d -t pqcompat-old-XXXX)
+    trap 'rm -rf "$OLD"' EXIT
     git -C "$NEW" archive "$BASE" | tar -x -C "$OLD"
 fi
 OLD_GO=go$(awk '$1 == "go" {print $2; exit}' "$OLD/go.mod")
