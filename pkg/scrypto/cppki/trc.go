@@ -102,10 +102,11 @@ type TRC struct {
 	Description       string
 	Certificates      []*x509.Certificate
 
-	// LocalizedDescriptions ([0]) and DescriptionLanguage ([1]) are kept as
-	// raw values; they are not interpreted.
+	// LocalizedDescriptions ([0]) is kept as raw LocalizedText values, it is
+	// not interpreted.
 	LocalizedDescriptions []asn1.RawValue
-	DescriptionLanguage   asn1.RawValue
+	// DescriptionLanguage ([1]) is the language of Description.
+	DescriptionLanguage string
 
 	// SignatureAlgorithms is the optional signature algorithm policy ([2]).
 	// If nil, the default policy applies (see AlgorithmPolicy).
@@ -257,6 +258,8 @@ func (trc *TRC) IsZero() bool {
 		len(trc.AuthoritativeASes) == 0 &&
 		trc.Description == "" &&
 		len(trc.Certificates) == 0 &&
+		len(trc.LocalizedDescriptions) == 0 &&
+		trc.DescriptionLanguage == "" &&
 		trc.SignatureAlgorithms == nil &&
 		trc.SignatureSuites == nil
 }

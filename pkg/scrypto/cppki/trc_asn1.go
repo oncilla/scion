@@ -52,7 +52,7 @@ type asn1TRCPayload struct {
 	// LocalizedDescriptions and DescriptionLanguage are decoded only to be
 	// able to parse the fields that follow.
 	LocalizedDescriptions []asn1.RawValue           `asn1:"optional,explicit,tag:0"`
-	DescriptionLanguage   asn1.RawValue             `asn1:"optional,explicit,tag:1"`
+	DescriptionLanguage   string                    `asn1:"optional,explicit,tag:1,printable"`
 	SignatureAlgorithms   asn1SignaturePolicy       `asn1:"optional,explicit,tag:2"`
 	SignatureSuites       [][]asn1.ObjectIdentifier `asn1:"optional,explicit,tag:3"`
 }
