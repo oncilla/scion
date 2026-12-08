@@ -18,11 +18,13 @@ import (
 	"bytes"
 	"cmp"
 	"crypto/x509"
+	"encoding/asn1"
 	"errors"
 	"slices"
 
 	"github.com/scionproto/scion/pkg/private/serrors"
 	"github.com/scionproto/scion/pkg/scrypto/cms/protocol"
+	"github.com/scionproto/scion/pkg/scrypto/sigalg"
 )
 
 // SignedTRC represents the parsed signed TRC.
@@ -85,6 +87,23 @@ func (s *SignedTRC) Encode() ([]byte, error) {
 	return sd.ContentInfoDER()
 }
 
+// VerifyOption configures TRC verification.
+type VerifyOption func(*verifyOptions)
+
+type verifyOptions struct {
+	supported []asn1.ObjectIdentifier
+}
+
+// WithSupportedAlgorithms sets the signature algorithms the relying party
+// supports. By default, all algorithms implemented in sigalg are supported.
+// This is mainly useful for testing the behavior of relying parties that do
+// not support some algorithm.
+func WithSupportedAlgorithms(algos ...asn1.ObjectIdentifier) VerifyOption {
+	return func(o *verifyOptions) {
+		o.supported = algos
+	}
+}
+
 // Verify verifies the signatures on a signed TRC. In case of a base TRC, the
 // predecessor must be nil. In case of a non-base TRC, the predecessor must not
 // be nil.
@@ -96,17 +115,39 @@ func (s *SignedTRC) Encode() ([]byte, error) {
 // TRC payload is valid. Based on the predecessor TRC, the update is classified
 // as regular update, or sensitive update. There are different sets of rules
 // that need to be checked based on the update type.
-func (s *SignedTRC) Verify(predecessor *TRC) error {
+//
+// Signature algorithm policy: The TRC is rejected if the relying party does
+// not support every algorithm in its required list. For each expected signer,
+// the algorithm is looked up in the applicable policy: votes and root
+// acknowledgments use the policy of the predecessor, proof-of-possession
+// signatures of new voting certificates use the policy of the TRC itself. A
+// signature with a required algorithm is always verified, one with an
+// optional algorithm is verified if the algorithm is supported, and skipped
+// otherwise. A failed signature is never skipped.
+//
+// TRCs that use none of the new features (signatureAlgorithms,
+// signatureSuites, RelatedCertificate extensions), and whose predecessor does
+// not either, are verified exactly as before.
+func (s *SignedTRC) Verify(predecessor *TRC, opts ...VerifyOption) error {
+	o := verifyOptions{supported: sigalg.Implemented()}
+	for _, opt := range opts {
+		opt(&o)
+	}
+	for _, algo := range s.TRC.AlgorithmPolicy().Required {
+		if !sigalg.Contains(o.supported, algo) {
+			return serrors.JoinNoStack(ErrUnsupportedRequired, nil, "algorithm", sigalg.Name(algo))
+		}
+	}
 	if !s.TRC.ID.IsBase() {
-		return s.verifyUpdate(predecessor)
+		return s.verifyUpdate(predecessor, o)
 	}
 	if predecessor != nil {
 		return serrors.New("predecessor must be nil for base TRC")
 	}
-	return s.verifyBase()
+	return s.verifyBase(o)
 }
 
-func (s *SignedTRC) verifyBase() error {
+func (s *SignedTRC) verifyBase(o verifyOptions) error {
 	if err := s.TRC.Validate(); err != nil {
 		return err
 	}
@@ -114,33 +155,196 @@ func (s *SignedTRC) verifyBase() error {
 	if err != nil {
 		return err
 	}
-	if err := s.verifyAll(detectNewVoters(classified{}, certs)); err != nil {
+	signers := expectedSigners{
+		strict: s.TRC.usesNewRules(),
+	}
+	signers.add(detectNewVoters(classified{}, certs), s.TRC.AlgorithmPolicy())
+	if !signers.strict {
+		if err := s.verifyAllLegacy(signers.certs()); err != nil {
+			return serrors.Wrap("verifying signatures for new voters", err)
+		}
+		return nil
+	}
+	if err := s.verifyAll(signers, o); err != nil {
 		return serrors.Wrap("verifying signatures for new voters", err)
-
 	}
 	return nil
 }
 
-func (s *SignedTRC) verifyUpdate(predecessor *TRC) error {
+func (s *SignedTRC) verifyUpdate(predecessor *TRC, o verifyOptions) error {
 	update, err := s.TRC.ValidateUpdate(predecessor)
 	if err != nil {
 		return err
 	}
-	if err := s.verifyAll(update.NewVoters); err != nil {
-		return serrors.Wrap("verifying signatures by new voters", err, "type", update.Type)
+	signers := expectedSigners{
+		strict: s.TRC.usesNewRules() || predecessor.usesNewRules(),
 	}
-	if err := s.verifyAll(update.RootAcknowledgments); err != nil {
-		return serrors.Wrap("verifying root acknowledgments", err, "type", update.Type)
+	if !signers.strict {
+		if err := s.verifyAllLegacy(update.NewVoters); err != nil {
+			return serrors.Wrap("verifying signatures by new voters", err, "type", update.Type)
+		}
+		if err := s.verifyAllLegacy(update.RootAcknowledgments); err != nil {
+			return serrors.Wrap("verifying root acknowledgments", err, "type", update.Type)
+		}
+		if err := s.verifyAllLegacy(update.Votes); err != nil {
+			return serrors.Wrap("verifying votes", err, "type", update.Type)
+		}
+		return nil
 	}
-	if err := s.verifyAll(update.Votes); err != nil {
-		return serrors.Wrap("verifying votes", err, "type", update.Type)
+	// Proof of possession uses the policy of the updated TRC, votes and
+	// root acknowledgments the one of the predecessor.
+	signers.add(update.NewVoters, s.TRC.AlgorithmPolicy())
+	signers.add(update.RootAcknowledgments, predecessor.AlgorithmPolicy())
+	signers.add(update.Votes, predecessor.AlgorithmPolicy())
+	if err := s.verifyAll(signers, o); err != nil {
+		return serrors.Wrap("verifying signatures", err, "type", update.Type)
 	}
 	return nil
 }
 
-// verifyAll searches the signer info for all certificates and verifies them.
-// If a certificate does not have a corresponding signer info, it is an error.
-func (s *SignedTRC) verifyAll(certs []*x509.Certificate) error {
+type expectedSigner struct {
+	cert   *x509.Certificate
+	policy SignatureAlgorithmPolicy
+}
+
+type expectedSigners struct {
+	// strict enables the rules of the new TRC verification: every expected
+	// signer has exactly one SignerInfo, no SignerInfo belongs to anyone
+	// else, and the SignerInfo algorithm matches the certificate (ALG-3).
+	strict  bool
+	signers []expectedSigner
+}
+
+func (e *expectedSigners) add(certs []*x509.Certificate, p SignatureAlgorithmPolicy) {
+	for _, c := range certs {
+		e.signers = append(e.signers, expectedSigner{cert: c, policy: p})
+	}
+}
+
+func (e *expectedSigners) certs() []*x509.Certificate {
+	r := make([]*x509.Certificate, 0, len(e.signers))
+	for _, s := range e.signers {
+		r = append(r, s.cert)
+	}
+	return r
+}
+
+// verifyAll searches the signer info for all expected signers and verifies
+// them. If a certificate does not have a corresponding signer info, it is an
+// error.
+func (s *SignedTRC) verifyAll(signers expectedSigners, o verifyOptions) error {
+	certs := signers.certs()
+	policyOf := func(c *x509.Certificate) SignatureAlgorithmPolicy {
+		idx := slices.IndexFunc(signers.signers, func(e expectedSigner) bool {
+			return e.cert == c
+		})
+		return signers.signers[idx].policy
+	}
+	count := make(map[*x509.Certificate]int, len(certs))
+	matched := make([]*x509.Certificate, len(s.SignerInfos))
+	verified := make([]bool, len(s.SignerInfos))
+	for i, si := range s.SignerInfos {
+		candidates := findAllCertificates(si, certs)
+		switch len(candidates) {
+		case 0:
+			return serrors.New("signer info by unexpected signer", "index", i)
+		case 1:
+			matched[i] = candidates[0]
+		default:
+			// Several expected signers share issuer and serial number, e.g.,
+			// a renewed voting certificate and its predecessor. Assign the
+			// signer info to the candidate whose key verifies it.
+			for _, c := range candidates {
+				if count[c] > 0 {
+					continue
+				}
+				if err := s.verifySignerInfo(c, si); err == nil {
+					matched[i], verified[i] = c, true
+					break
+				}
+			}
+			if matched[i] == nil {
+				return serrors.New("ambiguous signer info does not verify for any candidate",
+					"index", i)
+			}
+		}
+		count[matched[i]]++
+	}
+	var missing, dup []string
+	for _, c := range certs {
+		switch count[c] {
+		case 0:
+			missing = append(missing, c.Subject.CommonName)
+		case 1:
+		default:
+			dup = append(dup, c.Subject.CommonName)
+		}
+	}
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		return serrors.New("missing signatures", "missing", missing)
+	}
+	if len(dup) > 0 {
+		slices.Sort(dup)
+		return serrors.New("several signatures by same signer", "signers", dup)
+	}
+	for i, si := range s.SignerInfos {
+		cert := matched[i]
+		policy := policyOf(cert)
+		algo, err := sigalg.ForCertificateSignature(cert)
+		if err != nil {
+			return err
+		}
+		// ALG-3: the SignerInfo algorithm must be the certificate's algorithm.
+		if !si.SignatureAlgorithm.Algorithm.Equal(algo) {
+			return serrors.New("signer info algorithm does not match certificate",
+				"signer_info", si.SignatureAlgorithm.Algorithm, "certificate", sigalg.Name(algo),
+				"signer", cert.Subject.CommonName)
+		}
+		switch {
+		case policy.IsRequired(algo):
+		case policy.IsOptional(algo):
+			if !sigalg.Contains(o.supported, algo) {
+				// Optional and not supported: skip.
+				continue
+			}
+		default:
+			return serrors.New("signer algorithm not in applicable policy",
+				"signer", cert.Subject.CommonName, "algorithm", sigalg.Name(algo))
+		}
+		if !sigalg.Contains(o.supported, algo) {
+			return serrors.JoinNoStack(ErrUnsupportedRequired, nil, "algorithm", sigalg.Name(algo))
+		}
+		if verified[i] {
+			continue
+		}
+		if err := s.verifySignerInfo(cert, si); err != nil {
+			return serrors.Wrap("verifying signature", err, "signer", cert.Subject.CommonName,
+				"algorithm", sigalg.Name(algo))
+		}
+	}
+	return nil
+}
+
+// findAllCertificates returns all certificates the signer info's SID matches.
+func findAllCertificates(si protocol.SignerInfo, certs []*x509.Certificate) []*x509.Certificate {
+	var r []*x509.Certificate
+	rest := certs
+	for len(rest) > 0 {
+		c, err := si.FindCertificate(rest)
+		if err != nil {
+			break
+		}
+		r = append(r, c)
+		idx := slices.Index(rest, c)
+		rest = rest[idx+1:]
+	}
+	return r
+}
+
+// verifyAllLegacy is the verification for TRCs without any of the new
+// features.
+func (s *SignedTRC) verifyAllLegacy(certs []*x509.Certificate) error {
 	seen := make(map[*x509.Certificate]struct{}, len(certs))
 	for _, si := range s.SignerInfos {
 		cert, err := si.FindCertificate(certs)

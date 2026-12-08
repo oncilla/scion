@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/mldsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	_ "crypto/sha1" // for crypto.SHA1
@@ -649,9 +650,27 @@ func (sd *SignedData) AddSignerInfo(chain []*x509.Certificate, signer crypto.Sig
 	}
 	digestAlgorithmID := digestAlgorithmForPublicKey(signer.Public())
 
-	signatureAlgorithmOID, ok := oid.X509PublicKeyAndDigestAlgorithmToSignatureAlgorithm[cert.PublicKeyAlgorithm][digestAlgorithmID.Algorithm.String()] // nolint:lll
-	if !ok {
-		return errors.New("unsupported certificate public key algorithm")
+	var signatureAlgorithmOID asn1.ObjectIdentifier
+	pureSignature := false
+	if mlPub, isMLDSA := signer.Public().(*mldsa.PublicKey); isMLDSA {
+		// RFC 9882: pure ML-DSA over the DER encoded signed attributes.
+		pureSignature = true
+		switch mlPub.Parameters() {
+		case mldsa.MLDSA44():
+			signatureAlgorithmOID = oid.SignatureAlgorithmMLDSA44
+		case mldsa.MLDSA65():
+			signatureAlgorithmOID = oid.SignatureAlgorithmMLDSA65
+		case mldsa.MLDSA87():
+			signatureAlgorithmOID = oid.SignatureAlgorithmMLDSA87
+		default:
+			return errors.New("unsupported ML-DSA parameters")
+		}
+	} else {
+		var ok bool
+		signatureAlgorithmOID, ok = oid.X509PublicKeyAndDigestAlgorithmToSignatureAlgorithm[cert.PublicKeyAlgorithm][digestAlgorithmID.Algorithm.String()] // nolint:lll
+		if !ok {
+			return errors.New("unsupported certificate public key algorithm")
+		}
 	}
 
 	signatureAlgorithmID := pkix.AlgorithmIdentifier{Algorithm: signatureAlgorithmOID}
@@ -709,12 +728,18 @@ func (sd *SignedData) AddSignerInfo(chain []*x509.Certificate, signer crypto.Sig
 	if err != nil {
 		return err
 	}
-	smd := hash.New()
-	if _, errr := smd.Write(sm); errr != nil {
-		return errr
-	}
-	if si.Signature, err = signer.Sign(rand.Reader, smd.Sum(nil), hash); err != nil {
-		return err
+	if pureSignature {
+		if si.Signature, err = signer.Sign(rand.Reader, sm, crypto.Hash(0)); err != nil {
+			return err
+		}
+	} else {
+		smd := hash.New()
+		if _, errr := smd.Write(sm); errr != nil {
+			return errr
+		}
+		if si.Signature, err = signer.Sign(rand.Reader, smd.Sum(nil), hash); err != nil {
+			return err
+		}
 	}
 	sd.AddDigestAlgorithm(si.DigestAlgorithm)
 	sd.SignerInfos = append(sd.SignerInfos, si)
@@ -737,6 +762,10 @@ func sortAttributes(attrs ...Attribute) ([]Attribute, error) {
 // algorithmsForPublicKey takes an opinionated stance on what algorithms to use
 // for the given public key.
 func digestAlgorithmForPublicKey(pub crypto.PublicKey) pkix.AlgorithmIdentifier {
+	if _, ok := pub.(*mldsa.PublicKey); ok {
+		// RFC 9882: SHA-512 is supported with every ML-DSA parameter set.
+		return pkix.AlgorithmIdentifier{Algorithm: oid.DigestAlgorithmSHA512}
+	}
 	if ecPub, ok := pub.(*ecdsa.PublicKey); ok {
 		switch ecPub.Curve {
 		case elliptic.P384():

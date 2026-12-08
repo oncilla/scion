@@ -49,6 +49,34 @@ type asn1TRCPayload struct {
 	AuthoritativeASes []string        `asn1:"authoritativeASes"`
 	Description       string          `asn1:"description,utf8"`
 	Certificates      []asn1.RawValue `asn1:"certificates"`
+	// LocalizedDescriptions and DescriptionLanguage are decoded only to be
+	// able to parse the fields that follow.
+	LocalizedDescriptions []asn1.RawValue           `asn1:"optional,explicit,tag:0"`
+	DescriptionLanguage   asn1.RawValue             `asn1:"optional,explicit,tag:1"`
+	SignatureAlgorithms   asn1SignaturePolicy       `asn1:"optional,explicit,tag:2"`
+	SignatureSuites       [][]asn1.ObjectIdentifier `asn1:"optional,explicit,tag:3"`
+}
+
+// asn1SignaturePolicy is the SignatureAlgorithmPolicy type.
+type asn1SignaturePolicy struct {
+	Required []asn1.ObjectIdentifier
+	Optional []asn1.ObjectIdentifier `asn1:"optional"`
+}
+
+func toASN1Policy(p SignatureAlgorithmPolicy) asn1SignaturePolicy {
+	a := asn1SignaturePolicy{Required: p.Required}
+	if len(p.Optional) > 0 {
+		a.Optional = p.Optional
+	}
+	return a
+}
+
+func toASN1Suites(suites []SignatureSuite) [][]asn1.ObjectIdentifier {
+	r := make([][]asn1.ObjectIdentifier, 0, len(suites))
+	for _, s := range suites {
+		r = append(r, []asn1.ObjectIdentifier(s))
+	}
+	return r
 }
 
 // DecodeTRC parses the payload form ASN.1 DER format. The payload keeps a
@@ -98,6 +126,26 @@ func DecodeTRC(raw []byte) (TRC, error) {
 		AuthoritativeASes: auths,
 		Description:       a.Description,
 		Certificates:      certs,
+
+		LocalizedDescriptions: a.LocalizedDescriptions,
+		DescriptionLanguage:   a.DescriptionLanguage,
+	}
+	if len(a.SignatureAlgorithms.Required) > 0 || len(a.SignatureAlgorithms.Optional) > 0 {
+		pld.SignatureAlgorithms = &SignatureAlgorithmPolicy{
+			Required: a.SignatureAlgorithms.Required,
+			Optional: a.SignatureAlgorithms.Optional,
+		}
+	} else if hasContextTag(raw, 2) {
+		return TRC{}, serrors.JoinNoStack(ErrInvalidPolicy, nil, "reason", "empty required list")
+	}
+	if len(a.SignatureSuites) == 0 && hasContextTag(raw, 3) {
+		return TRC{}, serrors.JoinNoStack(ErrInvalidSuites, nil, "reason", "empty suite list")
+	}
+	if a.SignatureSuites != nil {
+		pld.SignatureSuites = make([]SignatureSuite, 0, len(a.SignatureSuites))
+		for _, s := range a.SignatureSuites {
+			pld.SignatureSuites = append(pld.SignatureSuites, SignatureSuite(s))
+		}
 	}
 	if err := pld.Validate(); err != nil {
 		return TRC{}, err
@@ -141,6 +189,15 @@ func (trc *TRC) Encode() ([]byte, error) {
 		AuthoritativeASes: auths,
 		Description:       trc.Description,
 		Certificates:      certs,
+
+		LocalizedDescriptions: trc.LocalizedDescriptions,
+		DescriptionLanguage:   trc.DescriptionLanguage,
+	}
+	if trc.SignatureAlgorithms != nil {
+		a.SignatureAlgorithms = toASN1Policy(*trc.SignatureAlgorithms)
+	}
+	if trc.SignatureSuites != nil {
+		a.SignatureSuites = toASN1Suites(trc.SignatureSuites)
 	}
 	return asn1.Marshal(a)
 }
@@ -237,4 +294,25 @@ func encodeVotes(orig []int) []int64 {
 		votes = append(votes, int64(vote))
 	}
 	return votes
+}
+
+// hasContextTag reports whether the TRC payload sequence contains an element
+// with the given context-specific tag at the top level.
+func hasContextTag(raw []byte, tag int) bool {
+	var seq asn1.RawValue
+	if _, err := asn1.Unmarshal(raw, &seq); err != nil {
+		return false
+	}
+	rest := seq.Bytes
+	for len(rest) > 0 {
+		var e asn1.RawValue
+		var err error
+		if rest, err = asn1.Unmarshal(rest, &e); err != nil {
+			return false
+		}
+		if e.Class == asn1.ClassContextSpecific && e.Tag == tag {
+			return true
+		}
+	}
+	return false
 }

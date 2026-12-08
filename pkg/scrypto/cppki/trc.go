@@ -17,6 +17,7 @@ package cppki
 import (
 	"bytes"
 	"crypto/x509"
+	"encoding/asn1"
 	"fmt"
 	"maps"
 	"slices"
@@ -100,6 +101,18 @@ type TRC struct {
 	AuthoritativeASes []addr.AS
 	Description       string
 	Certificates      []*x509.Certificate
+
+	// LocalizedDescriptions ([0]) and DescriptionLanguage ([1]) are kept as
+	// raw values; they are not interpreted.
+	LocalizedDescriptions []asn1.RawValue
+	DescriptionLanguage   asn1.RawValue
+
+	// SignatureAlgorithms is the optional signature algorithm policy ([2]).
+	// If nil, the default policy applies (see AlgorithmPolicy).
+	SignatureAlgorithms *SignatureAlgorithmPolicy
+	// SignatureSuites is the optional list of signature suites ([3]). If
+	// nil, the required list forms the only suite (see Suites).
+	SignatureSuites []SignatureSuite
 }
 
 // Validate validates the payload. This does not include validation of TRC
@@ -133,15 +146,17 @@ func (trc *TRC) Validate() error {
 	if err != nil {
 		return err
 	}
-	if len(cl.Sensitive) < trc.Quorum {
-		return serrors.JoinNoStack(ErrNotEnoughVoters, nil,
-			"sensitive_voters", len(cl.Sensitive), "quorum", trc.Quorum)
-
+	if err := trc.validatePolicy(); err != nil {
+		return err
 	}
-	if len(cl.Regular) < trc.Quorum {
-		return serrors.JoinNoStack(ErrNotEnoughVoters, nil,
-			"regular_voters", len(cl.Regular), "quorum", trc.Quorum)
-
+	// Voting groups (GRP-1, GRP-2, GRP-3/SUITE-5). Without RelatedCertificate
+	// extensions, every voting certificate is a group of one, and the quorum
+	// check is the same as before.
+	if _, err := trc.validateGroups(cl); err != nil {
+		return err
+	}
+	if err := trc.validateSuiteRoots(cl); err != nil {
+		return err
 	}
 	// Check all certificates for this ISD.
 	for i, cert := range trc.Certificates {
@@ -241,7 +256,9 @@ func (trc *TRC) IsZero() bool {
 		len(trc.CoreASes) == 0 &&
 		len(trc.AuthoritativeASes) == 0 &&
 		trc.Description == "" &&
-		len(trc.Certificates) == 0
+		len(trc.Certificates) == 0 &&
+		trc.SignatureAlgorithms == nil &&
+		trc.SignatureSuites == nil
 }
 
 // ValidateUpdate validates if this TRC is a valid successor TRC to the provided
@@ -269,10 +286,6 @@ func (trc *TRC) ValidateUpdate(predecessor *TRC) (Update, error) {
 		return Update{}, serrors.New("noTrustReset changed",
 			"predecessor", predecessor.NoTrustReset, "this", trc.NoTrustReset)
 	}
-	if len(trc.Votes) < predecessor.Quorum {
-		return Update{}, serrors.New("number of votes smaller than quorum",
-			"quorum", predecessor.Quorum, "votes", len(trc.Votes))
-	}
 	predCerts, err := classifyCerts(predecessor.Certificates)
 	if err != nil {
 		return Update{}, serrors.Wrap("classifying certificates in predecessor", err)
@@ -280,6 +293,37 @@ func (trc *TRC) ValidateUpdate(predecessor *TRC) (Update, error) {
 	thisCerts, err := classifyCerts(trc.Certificates)
 	if err != nil {
 		return Update{}, serrors.Wrap("classifying certificates", err)
+	}
+	// The groups used for votes are those of the predecessor, because votes
+	// index into the predecessor's certificates.
+	predGroups, err := predecessor.votingGroups(predCerts)
+	if err != nil {
+		return Update{}, serrors.Wrap("computing voting groups of predecessor", err)
+	}
+	// VOTE-2: the number of votes is the number of distinct voting groups
+	// with members in votes. Without groups, this is the number of votes.
+	numVotes := len(trc.Votes)
+	if predecessor.usesNewRules() {
+		voted := map[int]*x509.Certificate{}
+		for _, v := range trc.Votes {
+			if v >= 0 && v < len(predecessor.Certificates) {
+				voted[v] = predecessor.Certificates[v]
+			}
+		}
+		numVotes = predGroups.count(voted)
+	}
+	if numVotes < predecessor.Quorum || len(trc.Votes) == 0 {
+		return Update{}, serrors.New("number of votes smaller than quorum",
+			"quorum", predecessor.Quorum, "votes", numVotes)
+	}
+	// VOTE-1: if any member of a voting group votes, all members vote.
+	for _, v := range trc.Votes {
+		for _, m := range predGroups.Members(v) {
+			if !slices.Contains(trc.Votes, m) {
+				return Update{}, serrors.New("incomplete voting group in votes (VOTE-1)",
+					"vote", v, "missing", m)
+			}
+		}
 	}
 
 	// All votes in a regular update must be cast with a regular voting
@@ -325,6 +369,10 @@ func (trc *TRC) validateRegular(predecessor *TRC, predCerts, thisCerts classifie
 
 	if p, n := predecessor.Quorum, trc.Quorum; p != n {
 		return nil, nil, serrors.New("quorum changed", "predecessor", p, "this", n)
+	}
+	// Any change to the signature policy makes the update sensitive.
+	if !equalPolicy(predecessor, trc) {
+		return nil, nil, serrors.New("signature policy changed")
 	}
 	if err := equalASes(predecessor.CoreASes, trc.CoreASes); err != nil {
 		return nil, nil, serrors.Wrap("core ASes changed", err)

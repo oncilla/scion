@@ -17,6 +17,7 @@ package cppki
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha1"
 	"crypto/x509"
@@ -135,6 +136,9 @@ func SubjectKeyID(pub crypto.PublicKey) ([]byte, error) {
 			return nil, err
 		}
 		skid := sha1.Sum(raw)
+		return skid[:], nil
+	case *mldsa.PublicKey:
+		skid := sha1.Sum(k.Bytes())
 		return skid[:], nil
 	default:
 		return nil, serrors.New("not supported")
