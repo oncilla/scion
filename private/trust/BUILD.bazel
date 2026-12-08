@@ -9,6 +9,7 @@ go_library(
         "db_inspector.go",
         "engine.go",
         "entry_signers.go",
+        "fetch_failures.go",
         "fetching_provider.go",
         "inspector.go",
         "provider.go",
@@ -54,6 +55,8 @@ go_test(
     srcs = [
         "attributes_test.go",
         "db_inspector_test.go",
+        "export_test.go",
+        "fetch_failures_test.go",
         "fetching_provider_test.go",
         "main_test.go",
         "options_test.go",

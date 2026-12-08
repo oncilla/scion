@@ -53,6 +53,10 @@ type FetchingProvider struct {
 	Recurser Recurser
 	Fetcher  Fetcher
 	Router   Router
+	// FailedTRCFetches remembers failed TRC fetches for a short time, so
+	// that NotifyTRC does not fetch the same TRC again for every message
+	// that references it. If nil, failures are not remembered.
+	FailedTRCFetches *TRCFetchFailures
 }
 
 // GetChains returns certificate chains that match the chain query. If no chain
@@ -215,12 +219,20 @@ func (p FetchingProvider) NotifyTRC(ctx context.Context, id cppki.TRCID, opts ..
 	// fetching should be fine here.
 	for serial := trc.TRC.ID.Serial + 1; serial <= id.Serial; serial++ {
 		toFetch := cppki.TRCID{ISD: id.ISD, Base: id.Base, Serial: serial}
+		if p.FailedTRCFetches.failedRecently(id.ISD, serial) {
+			setProviderMetric(span, l.WithResult(metrics.ErrNotFound),
+				ErrTRCFetchFailedRecently)
+			return serrors.Wrap("resolving TRC update", ErrTRCFetchFailedRecently,
+				"id", toFetch)
+		}
 		fetched, err := p.Fetcher.TRC(ctx, toFetch, o.server)
 		if err != nil {
+			p.FailedTRCFetches.add(id.ISD, serial)
 			setProviderMetric(span, l.WithResult(metrics.ErrInternal), err)
 			return serrors.Wrap("resolving TRC update", err, "id", toFetch)
 		}
 		if err := fetched.Verify(&trc.TRC); err != nil {
+			p.FailedTRCFetches.add(id.ISD, serial)
 			setProviderMetric(span, l.WithResult(metrics.ErrVerify), err)
 			return serrors.Wrap("verifying TRC update", err, "id", toFetch)
 		}

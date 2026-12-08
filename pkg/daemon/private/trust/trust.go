@@ -68,7 +68,8 @@ func NewEngine(
 	return trust.Engine{
 		Inspector: trust.DBInspector{DB: db},
 		Provider: trust.FetchingProvider{
-			DB: db,
+			DB:               db,
+			FailedTRCFetches: trust.NewTRCFetchFailures(trust.DefaultTRCFetchFailureTTL),
 			Fetcher: trustgrpc.Fetcher{
 				IA:       ia,
 				Dialer:   dialer,

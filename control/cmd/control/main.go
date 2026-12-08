@@ -304,7 +304,8 @@ func realMain(ctx context.Context) error {
 		Cache:              trustengineCache,
 	}
 	provider := trust.FetchingProvider{
-		DB: trustDB,
+		DB:               trustDB,
+		FailedTRCFetches: trust.NewTRCFetchFailures(trust.DefaultTRCFetchFailureTTL),
 		Fetcher: trusthappy.Fetcher{
 			Connect: trustconnect.Fetcher{
 				IA: topo.IA(),
