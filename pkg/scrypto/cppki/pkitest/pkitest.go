@@ -22,7 +22,6 @@ import (
 	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
@@ -112,19 +111,9 @@ func skid(t TB, pub crypto.PublicKey) []byte {
 // the given certificate (SHA-256 hash over the DER encoding).
 func RelatedCertificateExtension(t TB, related *x509.Certificate) pkix.Extension {
 	t.Helper()
-	sum := sha256.Sum256(related.Raw)
-	v := struct {
-		HashAlgorithm pkix.AlgorithmIdentifier
-		HashValue     []byte
-	}{
-		HashAlgorithm: pkix.AlgorithmIdentifier{
-			Algorithm: asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 1},
-		},
-		HashValue: sum[:],
-	}
-	raw, err := asn1.Marshal(v)
+	ext, err := cppki.NewRelatedCertificateExtension(related, crypto.SHA256)
 	must(t, err)
-	return pkix.Extension{Id: cppki.OIDExtensionRelatedCertificate, Value: raw}
+	return ext
 }
 
 // VotingOptions customizes voting certificates.

@@ -36,6 +36,7 @@ import (
 
 	"github.com/scionproto/scion/pkg/private/serrors"
 	"github.com/scionproto/scion/pkg/scrypto/cppki"
+	"github.com/scionproto/scion/pkg/scrypto/sigalg"
 	"github.com/scionproto/scion/private/app/command"
 	"github.com/scionproto/scion/private/app/flag"
 	"github.com/scionproto/scion/private/options"
@@ -63,7 +64,18 @@ func WithUnknownExtKeyUsage(unknownExtKeyUsage ...asn1.ObjectIdentifier) Option 
 	}
 }
 
+// WithRelatedCertificate adds the RFC 9763 RelatedCertificate extension that
+// points to the given certificate. It puts a voting certificate into the
+// voting group anchored at related.
+func WithRelatedCertificate(related *x509.Certificate) Option {
+	return func(o *Options) {
+		o.Related = related
+	}
+}
+
 type Options struct {
+	// Related is the anchor of the voting group the certificate belongs to.
+	Related *x509.Certificate
 	// ExtKeyUsageAny indicates that the certificate should have the
 	// ExtKeyUsageAny extended key usage.
 	ExtKeyUsageAny bool
@@ -164,6 +176,8 @@ func newCreateCmd(pather command.Pather) *cobra.Command {
 		existingKey string
 		kms         string
 		curve       string
+		related     string
+		trc         string
 		bundle      bool
 		force       bool
 	}
@@ -263,6 +277,23 @@ A valid example for a JSON formatted template::
 			if err != nil {
 				return err
 			}
+			if flags.related != "" {
+				if ct != cppki.Sensitive && ct != cppki.Regular {
+					return serrors.New("--related is only allowed for voting certificates")
+				}
+				raw, err := os.ReadFile(flags.related)
+				if err != nil {
+					return serrors.Wrap("reading related certificate", err)
+				}
+				related, err := parseCertificate(raw)
+				if err != nil {
+					return serrors.Wrap("parsing related certificate", err)
+				}
+				opts = append(opts, WithRelatedCertificate(related))
+			}
+			if flags.trc != "" && !loadCA {
+				return serrors.New("--trc is only allowed with --ca")
+			}
 
 			cmd.SilenceUsage = true
 
@@ -302,6 +333,15 @@ A valid example for a JSON formatted template::
 			}
 			if isSelfSigned {
 				caKey = privKey
+			}
+			if flags.trc != "" {
+				trc, err := loadTRC(flags.trc)
+				if err != nil {
+					return serrors.Wrap("loading TRC", err)
+				}
+				if err := checkIssuance(trc, caCert, privKey.Public()); err != nil {
+					return err
+				}
 			}
 
 			if flags.csr {
@@ -408,7 +448,16 @@ offset from the current time.`,
 		"The path to the existing private key to use instead of creating a new one",
 	)
 	cmd.Flags().StringVar(&flags.curve, "curve", "P-256",
-		"The elliptic curve to use (P-256|P-384|P-521)",
+		"The elliptic curve or key algorithm to use "+
+			"(P-256|P-384|P-521|ML-DSA-44|ML-DSA-65|ML-DSA-87)",
+	)
+	cmd.Flags().StringVar(&flags.related, "related", "",
+		"The path to the anchor certificate of the voting group. Adds the\n"+
+			"RelatedCertificate extension (RFC 9763) to a voting certificate.",
+	)
+	cmd.Flags().StringVar(&flags.trc, "trc", "",
+		"The path to the TRC whose signature suites the issuance is checked\n"+
+			"against (SUITE-6). Only with --ca.",
 	)
 	cmd.Flags().BoolVar(&flags.bundle, "bundle", false,
 		"Bundle the certificate with the issuer certificate as a certificate chain",
@@ -606,6 +655,16 @@ func CreateCSR(
 	default:
 		return nil, serrors.New("not supported", "type", certType)
 	}
+	if o.Related != nil {
+		if certType != cppki.Sensitive && certType != cppki.Regular {
+			return nil, serrors.New("RelatedCertificate only allowed in voting certificates")
+		}
+		ext, err := cppki.NewRelatedCertificateExtension(o.Related, crypto.SHA256)
+		if err != nil {
+			return nil, err
+		}
+		extensions = append(extensions, ext)
+	}
 	return x509.CreateCertificateRequest(
 		rand.Reader,
 		&x509.CertificateRequest{
@@ -671,6 +730,16 @@ func CreateCertificate(params CertParams, opts ...Option) ([]byte, error) {
 			slices.Clone(tmpl.UnknownExtKeyUsage),
 			o.UnknownExtKeyUsage...,
 		)
+	}
+	if o.Related != nil {
+		if params.Type != cppki.Sensitive && params.Type != cppki.Regular {
+			return nil, serrors.New("RelatedCertificate only allowed in voting certificates")
+		}
+		ext, err := cppki.NewRelatedCertificateExtension(o.Related, crypto.SHA256)
+		if err != nil {
+			return nil, err
+		}
+		tmpl.ExtraExtensions = append(slices.Clone(tmpl.ExtraExtensions), ext)
 	}
 
 	cert, err := x509.CreateCertificate(
@@ -817,4 +886,18 @@ func isOIDNumber(s string) bool {
 		}
 	}
 	return true
+}
+
+// checkIssuance checks SUITE-6 for a CA issuing a certificate for the given
+// public key under the signature suites of the TRC.
+func checkIssuance(trc cppki.SignedTRC, ca *x509.Certificate, pub crypto.PublicKey) error {
+	caAlgo, err := sigalg.ForCertificateKey(ca)
+	if err != nil {
+		return serrors.Wrap("determining CA key algorithm", err)
+	}
+	subjectAlgo, err := sigalg.ForPublicKey(pub)
+	if err != nil {
+		return serrors.Wrap("determining subject key algorithm", err)
+	}
+	return cppki.CheckIssuance(trc.TRC.Suites(), caAlgo, subjectAlgo)
 }

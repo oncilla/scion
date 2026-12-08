@@ -16,6 +16,7 @@ package conf
 
 import (
 	"crypto/x509"
+	"encoding/asn1"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -25,6 +26,7 @@ import (
 	"github.com/scionproto/scion/pkg/private/util"
 	"github.com/scionproto/scion/pkg/scrypto"
 	"github.com/scionproto/scion/pkg/scrypto/cppki"
+	"github.com/scionproto/scion/pkg/scrypto/sigalg"
 	"github.com/scionproto/scion/private/config"
 )
 
@@ -42,8 +44,68 @@ type TRC struct {
 	AuthoritativeASes []addr.AS       `toml:"authoritative_ases"`
 	CertificateFiles  []string        `toml:"cert_files"`
 	Votes             []int           `toml:"votes"`
+	// SignatureSuites is the optional signatureSuites field. Every suite is a
+	// list of algorithm names or dotted OIDs. It must be placed before any
+	// table in the TOML file.
+	SignatureSuites [][]string `toml:"signature_suites,omitempty"`
+	// SignatureAlgorithms is the optional signatureAlgorithms field.
+	SignatureAlgorithms *SignatureAlgorithms `toml:"signature_algorithms,omitempty"`
 
 	relPath string
+}
+
+// SignatureAlgorithms is the signatureAlgorithms policy of the TRC. The
+// entries are algorithm names (e.g. "ecdsa-with-SHA384", "ML-DSA-65") or
+// dotted OIDs.
+type SignatureAlgorithms struct {
+	Required []string `toml:"required"`
+	Optional []string `toml:"optional"`
+}
+
+// Policy returns the parsed signature algorithm policy, or nil if the
+// template does not set it.
+func (cfg *TRC) Policy() (*cppki.SignatureAlgorithmPolicy, error) {
+	if cfg.SignatureAlgorithms == nil {
+		return nil, nil
+	}
+	req, err := parseAlgorithms(cfg.SignatureAlgorithms.Required)
+	if err != nil {
+		return nil, serrors.Wrap("parsing required algorithms", err)
+	}
+	opt, err := parseAlgorithms(cfg.SignatureAlgorithms.Optional)
+	if err != nil {
+		return nil, serrors.Wrap("parsing optional algorithms", err)
+	}
+	return &cppki.SignatureAlgorithmPolicy{Required: req, Optional: opt}, nil
+}
+
+// Suites returns the parsed signature suites, or nil if the template does
+// not set them.
+func (cfg *TRC) Suites() ([]cppki.SignatureSuite, error) {
+	if cfg.SignatureSuites == nil {
+		return nil, nil
+	}
+	suites := make([]cppki.SignatureSuite, 0, len(cfg.SignatureSuites))
+	for i, s := range cfg.SignatureSuites {
+		algos, err := parseAlgorithms(s)
+		if err != nil {
+			return nil, serrors.Wrap("parsing signature suite", err, "index", i)
+		}
+		suites = append(suites, algos)
+	}
+	return suites, nil
+}
+
+func parseAlgorithms(names []string) ([]asn1.ObjectIdentifier, error) {
+	var r []asn1.ObjectIdentifier
+	for _, n := range names {
+		oid, err := sigalg.Parse(n)
+		if err != nil {
+			return nil, err
+		}
+		r = append(r, oid)
+	}
+	return r, nil
 }
 
 // LoadTRC loads the TRC configuration from the provided file. The contents are already validated.

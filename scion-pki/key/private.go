@@ -18,6 +18,7 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
@@ -75,7 +76,8 @@ The contents are the private key in PKCS #8 ASN.1 DER format.
 		},
 	}
 	cmd.Flags().StringVar(&flags.curve, "curve", "P-256",
-		"The elliptic curve to use (P-256|P-384|P-521)",
+		"The elliptic curve or key algorithm to use "+
+			"(P-256|P-384|P-521|ML-DSA-44|ML-DSA-65|ML-DSA-87)",
 	)
 	cmd.Flags().BoolVar(&flags.force, "force", false,
 		"Force overwritting existing private key",
@@ -83,7 +85,9 @@ The contents are the private key in PKCS #8 ASN.1 DER format.
 	return cmd
 }
 
-// GeneratePrivateKey generates a new private key.
+// GeneratePrivateKey generates a new private key. The curve is either an
+// elliptic curve (P-256, P-384, P-521) or an ML-DSA parameter set
+// (ML-DSA-44, ML-DSA-65, ML-DSA-87).
 func GeneratePrivateKey(curve string) (crypto.Signer, error) {
 	switch strings.ToLower(curve) {
 	case "p-256", "p256":
@@ -92,8 +96,14 @@ func GeneratePrivateKey(curve string) (crypto.Signer, error) {
 		return ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	case "p-521", "p521":
 		return ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+	case "ml-dsa-44", "mldsa44":
+		return mldsa.GenerateKey(mldsa.MLDSA44())
+	case "ml-dsa-65", "mldsa65":
+		return mldsa.GenerateKey(mldsa.MLDSA65())
+	case "ml-dsa-87", "mldsa87":
+		return mldsa.GenerateKey(mldsa.MLDSA87())
 	default:
-		return nil, serrors.New("unsupported curve", "curve", curve)
+		return nil, serrors.New("unsupported curve or algorithm", "curve", curve)
 	}
 }
 

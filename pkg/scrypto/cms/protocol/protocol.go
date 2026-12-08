@@ -5,8 +5,8 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/ecdsa"
-	"crypto/mldsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	_ "crypto/sha1" // for crypto.SHA1
 	"crypto/x509"

@@ -29,6 +29,15 @@ func CreatePayload(cfg conf.TRC, pred *cppki.TRC) (*cppki.TRC, error) {
 		return nil, err
 	}
 
+	policy, err := cfg.Policy()
+	if err != nil {
+		return nil, err
+	}
+	suites, err := cfg.Suites()
+	if err != nil {
+		return nil, err
+	}
+
 	v := cfg.Validity.Eval(time.Now())
 	trc := &cppki.TRC{
 		Version: 1,
@@ -51,6 +60,9 @@ func CreatePayload(cfg conf.TRC, pred *cppki.TRC) (*cppki.TRC, error) {
 		AuthoritativeASes: cfg.AuthoritativeASes,
 		Description:       cfg.Description,
 		Certificates:      certs,
+
+		SignatureAlgorithms: policy,
+		SignatureSuites:     suites,
 	}
 	if err := trc.Validate(); err != nil {
 		return nil, err

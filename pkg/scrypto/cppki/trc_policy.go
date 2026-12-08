@@ -17,6 +17,7 @@ package cppki
 import (
 	"crypto"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/asn1"
 	"slices"
 
@@ -217,7 +218,34 @@ type relatedCertificate struct {
 	HashValue []byte
 }
 
-// RelatedCertificateHash returns the RelatedCertificate extension of the
+// NewRelatedCertificateExtension returns the non-critical RFC 9763
+// RelatedCertificate extension that points to the given certificate. The hash
+// is crypto.SHA256, crypto.SHA384 or crypto.SHA512.
+func NewRelatedCertificateExtension(
+	related *x509.Certificate,
+	hash crypto.Hash,
+) (pkix.Extension, error) {
+	oid, ok := map[crypto.Hash]asn1.ObjectIdentifier{
+		crypto.SHA256: {2, 16, 840, 1, 101, 3, 4, 2, 1},
+		crypto.SHA384: {2, 16, 840, 1, 101, 3, 4, 2, 2},
+		crypto.SHA512: {2, 16, 840, 1, 101, 3, 4, 2, 3},
+	}[hash]
+	if !ok {
+		return pkix.Extension{}, serrors.New("unsupported hash", "hash", hash)
+	}
+	h := hash.New()
+	h.Write(related.Raw)
+	var rc relatedCertificate
+	rc.HashAlgorithm.Algorithm = oid
+	rc.HashValue = h.Sum(nil)
+	raw, err := asn1.Marshal(rc)
+	if err != nil {
+		return pkix.Extension{}, err
+	}
+	return pkix.Extension{Id: OIDExtensionRelatedCertificate, Value: raw}, nil
+}
+
+// relatedCertificateExt returns the RelatedCertificate extension of the
 // certificate, if present.
 func relatedCertificateExt(c *x509.Certificate) (*relatedCertificate, bool, error) {
 	ext, ok := oidInExtensions(OIDExtensionRelatedCertificate, c.Extensions)

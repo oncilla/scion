@@ -33,6 +33,8 @@ import (
 	"encoding/asn1"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/scionproto/scion/pkg/private/serrors"
 )
@@ -104,6 +106,31 @@ func Name(oid asn1.ObjectIdentifier) string {
 		return d.name
 	}
 	return oid.String()
+}
+
+// Parse parses an algorithm given by name or as a dotted OID. Names are
+// matched case-insensitively and may be either the ASN.1 name (e.g.
+// "ecdsa-with-SHA384", "id-ml-dsa-65") or the short form ("ML-DSA-65").
+// Dotted OIDs need not be known to this implementation.
+func Parse(s string) (asn1.ObjectIdentifier, error) {
+	for _, d := range table {
+		short := strings.TrimPrefix(d.name, "id-")
+		if strings.EqualFold(s, d.name) || strings.EqualFold(s, short) {
+			return slices.Clone(d.oid), nil
+		}
+	}
+	var oid asn1.ObjectIdentifier
+	for part := range strings.SplitSeq(s, ".") {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 {
+			return nil, serrors.New("unknown signature algorithm", "input", s)
+		}
+		oid = append(oid, n)
+	}
+	if len(oid) < 2 {
+		return nil, serrors.New("unknown signature algorithm", "input", s)
+	}
+	return oid, nil
 }
 
 // FamilyOf returns the algorithm family.
