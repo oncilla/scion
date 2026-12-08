@@ -34,13 +34,15 @@ import (
 //   - Signers for the algorithms in extra are added if available (local
 //     policy).
 //   - Only algorithms in the TRC's signatureAlgorithms are used, and no
-//     algorithm twice.
+//     algorithm twice. An additional signer is only used if the TRC its key
+//     ID references lists its algorithm.
 //
 // Among several candidates, the one whose chain expires last is chosen. Only
 // signers whose validity covers the given validity are considered.
 //
-// The primary uses the legacy encoding while its key ID is pinned to a TRC
-// without signatureAlgorithms, and the v2 encoding otherwise. The manifest is
+// The primary uses the legacy encoding while its key ID references a TRC whose
+// certificates all use ECDSA (TRC N, see pinnedTRC), and the v2 encoding
+// otherwise. The manifest is
 // set if the TRC has a signatureAlgorithms or signatureSuites field, or if
 // there are additional signatures. For ISDs without the new fields and
 // without extra algorithms, the result is a single legacy primary signer,
@@ -99,7 +101,7 @@ func SelectEntrySigners(signers []Signer, validity cppki.Validity,
 
 	primary, ok := best(func(s Signer) bool {
 		// While pinned, prefer a signer that can produce a legacy primary.
-		return slices.Contains(suitesOf(s), 0) && (s.LegacyPrimary() || s.KeyIDTRCHasPolicy)
+		return slices.Contains(suitesOf(s), 0) && (s.LegacyPrimary() || !s.KeyIDTRCOnlyECDSA)
 	})
 	if !ok {
 		primary, ok = best(func(s Signer) bool { return slices.Contains(suitesOf(s), 0) })
@@ -119,12 +121,19 @@ func SelectEntrySigners(signers []Signer, validity cppki.Validity,
 			return slices.Contains(suitesOf(s), si)
 		})
 	}
+	// An additional signature's key ID references the signer's latest TRC
+	// (see Signer.EntryHeader), which must list its algorithm, so that a
+	// verifier that lacks the TRC finds it with a single fetch.
+	listedInKeyIDTRC := func(s Signer) bool {
+		return s.LatestTRC.AlgorithmPolicy().Allows(s.SignatureAlgorithm())
+	}
 	for si := range suites {
 		if covered(si) {
 			continue
 		}
 		s, ok := best(func(s Signer) bool {
-			return !used(s.SignatureAlgorithm()) && slices.Contains(suitesOf(s), si)
+			return !used(s.SignatureAlgorithm()) && slices.Contains(suitesOf(s), si) &&
+				listedInKeyIDTRC(s)
 		})
 		if !ok {
 			return seg.EntrySigners{}, time.Time{},
@@ -136,7 +145,9 @@ func SelectEntrySigners(signers []Signer, validity cppki.Validity,
 		if used(a) || !policy.Allows(a) {
 			continue
 		}
-		if s, ok := best(func(s Signer) bool { return s.SignatureAlgorithm().Equal(a) }); ok {
+		if s, ok := best(func(s Signer) bool {
+			return s.SignatureAlgorithm().Equal(a) && listedInKeyIDTRC(s)
+		}); ok {
 			chosen = append(chosen, s)
 		}
 	}

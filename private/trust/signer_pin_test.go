@@ -40,35 +40,42 @@ type staticRing []crypto.Signer
 
 func (r staticRing) PrivateKeys(context.Context) ([]crypto.Signer, error) { return r, nil }
 
-// TestSignerGenKeyIDPin checks the key ID rule: signers reference the newest
-// TRC without a signatureAlgorithms field (TRC N) while it has not expired,
-// and the latest TRC otherwise.
+// TestSignerGenKeyIDPin checks the key ID rule: signers reference TRC N, the
+// newest TRC whose certificates all use ECDSA, while it has not expired, and
+// the latest TRC otherwise.
 func TestSignerGenKeyIDPin(t *testing.T) {
 	now := time.Now()
 	ia := addr.MustParseIA("1-ff00:0:110")
 
 	type tc struct {
-		opts      pkitest.MigrationOptions
-		trcs      func(m *pkitest.Migration) []cppki.SignedTRC
-		keyID     cppki.TRCID
-		hasPolicy bool
+		opts  pkitest.MigrationOptions
+		trcs  func(m *pkitest.Migration) []cppki.SignedTRC
+		keyID cppki.TRCID
+		// onlyECDSA is whether the key ID TRC can be verified by draft-15
+		// relying parties, i.e., whether the primary is legacy.
+		onlyECDSA bool
 	}
 	testCases := map[string]tc{
 		"before TRC N+1 exists": {
-			trcs:  func(m *pkitest.Migration) []cppki.SignedTRC { return []cppki.SignedTRC{m.TRCN} },
-			keyID: cppki.TRCID{ISD: 1, Base: 1, Serial: 1},
+			trcs: func(m *pkitest.Migration) []cppki.SignedTRC {
+				return []cppki.SignedTRC{m.TRCN}
+			},
+			keyID:     cppki.TRCID{ISD: 1, Base: 1, Serial: 1},
+			onlyECDSA: true,
 		},
 		"after TRC N+1, TRC N valid": {
 			trcs: func(m *pkitest.Migration) []cppki.SignedTRC {
 				return []cppki.SignedTRC{m.TRCN, m.TRCN1}
 			},
-			keyID: cppki.TRCID{ISD: 1, Base: 1, Serial: 1},
+			keyID:     cppki.TRCID{ISD: 1, Base: 1, Serial: 1},
+			onlyECDSA: true,
 		},
 		"after TRC N+2, TRC N valid": {
 			trcs: func(m *pkitest.Migration) []cppki.SignedTRC {
 				return []cppki.SignedTRC{m.TRCN, m.TRCN1, m.TRCN2}
 			},
-			keyID: cppki.TRCID{ISD: 1, Base: 1, Serial: 1},
+			keyID:     cppki.TRCID{ISD: 1, Base: 1, Serial: 1},
+			onlyECDSA: true,
 		},
 		"after TRC N expired": {
 			opts: pkitest.MigrationOptions{
@@ -78,21 +85,39 @@ func TestSignerGenKeyIDPin(t *testing.T) {
 			trcs: func(m *pkitest.Migration) []cppki.SignedTRC {
 				return []cppki.SignedTRC{m.TRCN, m.TRCN1, m.TRCN2}
 			},
-			keyID:     cppki.TRCID{ISD: 1, Base: 1, Serial: 3},
-			hasPolicy: true,
+			keyID: cppki.TRCID{ISD: 1, Base: 1, Serial: 3},
 		},
 		"TRC N missing from the store": {
 			trcs: func(m *pkitest.Migration) []cppki.SignedTRC {
 				return []cppki.SignedTRC{m.TRCN1, m.TRCN2}
 			},
-			keyID:     cppki.TRCID{ISD: 1, Base: 1, Serial: 3},
-			hasPolicy: true,
+			keyID: cppki.TRCID{ISD: 1, Base: 1, Serial: 3},
 		},
 		"ISD never adopts the field": {
 			trcs: func(m *pkitest.Migration) []cppki.SignedTRC {
 				return []cppki.SignedTRC{m.TRCN, m.LegacyUpdate}
 			},
-			keyID: cppki.TRCID{ISD: 1, Base: 1, Serial: 2},
+			keyID:     cppki.TRCID{ISD: 1, Base: 1, Serial: 2},
+			onlyECDSA: true,
+		},
+		// The new fields alone do not end the pin: TRC N+1 with
+		// signatureAlgorithms but only ECDSA certificates is verifiable by
+		// draft-15 relying parties (report case 5b), so it becomes TRC N.
+		"ECDSA-only TRC with signatureAlgorithms": {
+			trcs: func(m *pkitest.Migration) []cppki.SignedTRC {
+				return []cppki.SignedTRC{m.TRCN, m.ECDSAOnlyUpdate}
+			},
+			keyID:     cppki.TRCID{ISD: 1, Base: 1, Serial: 2},
+			onlyECDSA: true,
+		},
+		// TRC N is the newest ECDSA-only TRC, not the newest TRC without
+		// signatureAlgorithms (which would be serial 1).
+		"ECDSA-only TRC with signatureAlgorithms, then ML-DSA TRC": {
+			trcs: func(m *pkitest.Migration) []cppki.SignedTRC {
+				return []cppki.SignedTRC{m.TRCN, m.ECDSAOnlyUpdate, m.TRCN2}
+			},
+			keyID:     cppki.TRCID{ISD: 1, Base: 1, Serial: 2},
+			onlyECDSA: true,
 		},
 	}
 	for name, tc := range testCases {
@@ -110,7 +135,7 @@ func TestSignerGenKeyIDPin(t *testing.T) {
 			require.NoError(t, err)
 			keys := staticRing{ecAS.Key}
 			latest := tc.trcs(m)[len(tc.trcs(m))-1]
-			if latest.TRC.HasAlgorithmPolicy() {
+			if !latest.TRC.OnlyECDSA() {
 				pqAS, pqChain := m.IssueAS(t, ia, sigalg.MLDSA65)
 				_, err = tdb.InsertChain(ctx, pqChain)
 				require.NoError(t, err)
@@ -125,7 +150,7 @@ func TestSignerGenKeyIDPin(t *testing.T) {
 				// Every signer built from this code uses the rule, for
 				// every algorithm.
 				assert.Equal(t, tc.keyID, s.TRCID)
-				assert.Equal(t, tc.hasPolicy, s.KeyIDTRCHasPolicy)
+				assert.Equal(t, tc.onlyECDSA, s.KeyIDTRCOnlyECDSA)
 				assert.Equal(t, latest.TRC.ID, s.LatestTRC.ID)
 				require.Len(t, s.ChainPath, 3)
 

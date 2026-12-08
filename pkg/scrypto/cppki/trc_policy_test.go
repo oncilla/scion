@@ -469,6 +469,18 @@ func TestPQSuitesDefault(t *testing.T) {
 	assert.True(t, f.trcN1.HasAlgorithmPolicy())
 }
 
+func TestPQOnlyECDSA(t *testing.T) {
+	f := newPQFixture(t)
+	// TRC N is the newest TRC whose certificates all use ECDSA.
+	assert.True(t, f.trcN.OnlyECDSA())
+	assert.False(t, f.trcN1.OnlyECDSA(), "TRC N+1 contains ML-DSA certificates")
+	// The new fields alone do not change it: an ECDSA-only TRC with a
+	// signatureAlgorithms field can still be verified by draft-15 parties.
+	ecOnly := f.trcN
+	ecOnly.SignatureAlgorithms = f.trcN1.SignatureAlgorithms
+	assert.True(t, ecOnly.OnlyECDSA())
+}
+
 func TestPQASN1(t *testing.T) {
 	f := newPQFixture(t)
 	t.Run("localized description fields are preserved", func(t *testing.T) {

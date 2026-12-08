@@ -60,15 +60,19 @@ type MigrationOptions struct {
 // CA is an ECDSA CA under the ECDSA root, CAPQ a post-quantum CA under the
 // post-quantum root.
 type Migration struct {
-	Opts                     MigrationOptions
-	S1, S2, R1, R2, Root     Cert
-	S1PQ, S2PQ, R1PQ, R2PQ   Cert
-	RootPQ                   Cert
-	CA, CAPQ                 Cert
-	TRCN, TRCN1, TRCN2       cppki.SignedTRC
-	RootN1                   Cert // replacement root if DropNRoots
-	PolicyN1                 cppki.SignatureAlgorithmPolicy
-	LegacyUpdate             cppki.SignedTRC // serial 2 without policy, for ISDs that never adopt
+	Opts                   MigrationOptions
+	S1, S2, R1, R2, Root   Cert
+	S1PQ, S2PQ, R1PQ, R2PQ Cert
+	RootPQ                 Cert
+	CA, CAPQ               Cert
+	TRCN, TRCN1, TRCN2     cppki.SignedTRC
+	RootN1                 Cert // replacement root if DropNRoots
+	PolicyN1               cppki.SignatureAlgorithmPolicy
+	LegacyUpdate           cppki.SignedTRC // serial 2 without policy, for ISDs that never adopt
+	// ECDSAOnlyUpdate is serial 2 with TRC N's certificates and the policy of
+	// N+1 (required={ECDSA}, optional={PQ}), but no post-quantum
+	// certificate. Draft-15 relying parties can verify it.
+	ECDSAOnlyUpdate          cppki.SignedTRC
 	VotersN1, RegularVotesN2 []Cert
 }
 
@@ -171,13 +175,25 @@ func NewMigration(t TB, opts MigrationOptions) *Migration {
 	legacy.Votes = []int{2, 3}
 	legacy.Description = "TRC N+1 (legacy)"
 	m.LegacyUpdate = SignTRC(t, legacy, m.R1, m.R2)
+
+	ecOnly := trcN
+	ecOnly.Raw = nil
+	ecOnly.ID.Serial = 2
+	ecOnly.Validity = opts.NextValidity
+	ecOnly.GracePeriod = opts.GracePeriod
+	ecOnly.Votes = []int{0, 1}
+	ecOnly.Description = "TRC N+1 (ECDSA only)"
+	ecOnly.SignatureAlgorithms = &m.PolicyN1
+	m.ECDSAOnlyUpdate = SignTRC(t, ecOnly, m.S1, m.S2)
 	return m
 }
 
 // IssueAS issues an AS certificate for the AS with the given algorithm. ECDSA
 // keys are issued by CA, post-quantum keys by CAPQ, so that every chain stays
 // inside one suite. The returned chain is [AS, CA].
-func (m *Migration) IssueAS(t TB, ia addr.IA, algo asn1.ObjectIdentifier) (Cert, []*x509.Certificate) {
+func (m *Migration) IssueAS(t TB, ia addr.IA,
+	algo asn1.ObjectIdentifier) (Cert, []*x509.Certificate) {
+
 	t.Helper()
 	ca := m.CA
 	if sigalg.FamilyOf(algo) == sigalg.FamilyMLDSA {

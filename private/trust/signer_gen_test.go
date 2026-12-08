@@ -436,7 +436,7 @@ func TestSignerGenGenerate(t *testing.T) {
 				for i := range signers {
 					signers[i].LatestTRC = cppki.TRC{}
 					signers[i].ChainPath = nil
-					signers[i].KeyIDTRCHasPolicy = false
+					signers[i].KeyIDTRCOnlyECDSA = false
 					signers[i].AlgorithmOID = nil
 				}
 				assert.Equal(t, tc.expected, signers)

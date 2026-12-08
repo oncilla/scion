@@ -170,7 +170,7 @@ func (s *SignerGen) bestForKey(
 		TRCID:             keyIDTRC.ID,
 		LatestTRC:         trcs[0].TRC,
 		ChainPath:         path,
-		KeyIDTRCHasPolicy: keyIDTRC.HasAlgorithmPolicy(),
+		KeyIDTRCOnlyECDSA: keyIDTRC.OnlyECDSA(),
 		Subject:           chain[0].Subject,
 		Chain:             chain,
 		SubjectKeyID:      chain[0].SubjectKeyId,
@@ -217,20 +217,22 @@ func minTime(a, b time.Time) time.Time {
 	return b
 }
 
-// pinnedTRC returns the TRC that signers reference in their key IDs: the
-// newest TRC of the ISD without a signatureAlgorithms field (TRC N), as long
-// as it has not expired, and the latest TRC otherwise.
+// pinnedTRC returns the TRC that signers reference in their key IDs: TRC N,
+// the newest TRC of the ISD whose certificates all use ECDSA, as long as it
+// has not expired, and the latest TRC otherwise.
 //
-// Draft-15 relying parties cannot verify TRCs with a signatureAlgorithms
-// field, and they reject any signature whose key ID references a TRC they
-// cannot get. Pinning the key ID to TRC N keeps their view working while it
-// is valid. Upgraded verifiers ignore the serial for chain validation, so the
-// pin is harmless for them. For ISDs that never adopt the field, TRC N is the
-// latest TRC, and nothing changes.
+// TRC N is the last TRC that draft-15 relying parties can verify. They reject
+// any signature whose key ID references a TRC they cannot get, so pinning the
+// key ID to TRC N keeps their view working while it is valid. Upgraded
+// verifiers ignore the serial for chain validation, so the pin is harmless
+// for them. For ISDs that only ever use ECDSA, TRC N is the latest TRC, and
+// nothing changes. The pin applies to every signer, whatever the key's
+// algorithm and whatever message it signs.
 //
-// Only TRCs of the same base as the latest TRC are considered.
+// Only TRCs of the same base as the latest TRC are considered. If the local
+// store has a gap before TRC N is found, the latest TRC is used.
 func pinnedTRC(ctx context.Context, db DB, latest cppki.TRC, now time.Time) (cppki.TRC, error) {
-	if !latest.HasAlgorithmPolicy() {
+	if latest.OnlyECDSA() {
 		return latest, nil
 	}
 	for serial := latest.ID.Serial - 1; serial >= latest.ID.Base && serial > 0; serial-- {
@@ -246,7 +248,7 @@ func pinnedTRC(ctx context.Context, db DB, latest cppki.TRC, now time.Time) (cpp
 			// Gap in the local TRC store; we cannot determine TRC N.
 			return latest, nil
 		}
-		if trc.TRC.HasAlgorithmPolicy() {
+		if !trc.TRC.OnlyECDSA() {
 			continue
 		}
 		if !now.Before(trc.TRC.Validity.NotAfter) {

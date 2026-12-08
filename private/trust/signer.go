@@ -59,10 +59,11 @@ type Signer struct {
 	LatestTRC cppki.TRC
 	// ChainPath is Chain extended with the root certificate.
 	ChainPath []*x509.Certificate
-	// KeyIDTRCHasPolicy indicates that the TRC referenced by TRCID has a
-	// signatureAlgorithms field. This is the case once the key ID is no
-	// longer pinned to TRC N (see pinnedTRC).
-	KeyIDTRCHasPolicy bool
+	// KeyIDTRCOnlyECDSA indicates that every certificate of the TRC
+	// referenced by TRCID uses ECDSA, i.e., draft-15 relying parties can
+	// verify it. This is the case while the key ID is pinned to TRC N (see
+	// pinnedTRC), and for ISDs that only use ECDSA.
+	KeyIDTRCOnlyECDSA bool
 }
 
 // Sign signs the message with the associated data and returns a SignedMessage protobuf payload. The
@@ -163,11 +164,10 @@ func (s Signer) EntryHeader(ctx context.Context, primary, v2 bool) (signed.Heade
 }
 
 // LegacyPrimary reports whether this signer produces legacy primary
-// signatures: the key ID is pinned to a TRC without a signatureAlgorithms
-// field (draft-15 relying parties may still exist), and the key has a legacy
-// enum value.
+// signatures: the key ID references a TRC that draft-15 relying parties can
+// verify (they may still exist), and the key has a legacy enum value.
 func (s Signer) LegacyPrimary() bool {
-	return !s.KeyIDTRCHasPolicy && s.Algorithm != signed.SignatureAlgorithmOID
+	return s.KeyIDTRCOnlyECDSA && s.Algorithm != signed.SignatureAlgorithmOID
 }
 
 // SignCMS signs the message and returns a CMS/PKCS7 encoded payload.

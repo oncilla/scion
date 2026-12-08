@@ -140,10 +140,27 @@ func (trc *TRC) Suites() []SignatureSuite {
 }
 
 // HasAlgorithmPolicy reports whether the TRC carries an explicit
-// signatureAlgorithms field. Signers use the newest TRC without it as the TRC
-// reference in their key IDs while it is valid (see private/trust).
+// signatureAlgorithms field.
 func (trc *TRC) HasAlgorithmPolicy() bool {
 	return trc.SignatureAlgorithms != nil
+}
+
+// OnlyECDSA reports whether every certificate in the TRC has an ECDSA key and
+// an ECDSA signature. The newest such TRC of an ISD is TRC N, the last TRC
+// that draft-15 relying parties can verify; signers reference it in their key
+// IDs while it is valid (see private/trust).
+func (trc *TRC) OnlyECDSA() bool {
+	for _, c := range trc.Certificates {
+		if c.PublicKeyAlgorithm != x509.ECDSA {
+			return false
+		}
+		switch c.SignatureAlgorithm {
+		case x509.ECDSAWithSHA256, x509.ECDSAWithSHA384, x509.ECDSAWithSHA512:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // usesNewRules reports whether the TRC uses any of the new features: an
