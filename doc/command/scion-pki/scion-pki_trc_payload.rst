@@ -42,11 +42,15 @@ Options
 
 ::
 
-      --format string        Output format (der|pem) (default "der")
-  -h, --help                 help for payload
-  -o, --out string           Output file (required)
-  -p, --predecessor string   Predecessor TRC
-  -t, --template string      Template file (required)
+      --allow-dropping-trc-n-roots   Create the payload even if it drops root certificates of TRC N while TRC N
+                                     is valid. Draft-15 relying parties can then no longer verify signatures.
+      --format string                Output format (der|pem) (default "der")
+  -h, --help                         help for payload
+  -o, --out string                   Output file (required)
+  -p, --predecessor string           Predecessor TRC
+  -t, --template string              Template file (required)
+      --trc-n string                 TRC N, the newest TRC whose certificates all use ECDSA, for the freeze check.
+                                     Defaults to the predecessor if its certificates all use ECDSA.
 
 SEE ALSO
 ~~~~~~~~

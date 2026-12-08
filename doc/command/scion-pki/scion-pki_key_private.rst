@@ -35,7 +35,7 @@ Options
 
 ::
 
-      --curve string   The elliptic curve to use (P-256|P-384|P-521) (default "P-256")
+      --curve string   The elliptic curve or key algorithm to use (P-256|P-384|P-521|ML-DSA-44|ML-DSA-65|ML-DSA-87) (default "P-256")
       --force          Force overwritting existing private key
   -h, --help           help for private
 

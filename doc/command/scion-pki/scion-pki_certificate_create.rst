@@ -109,7 +109,7 @@ Options
       --ca-kms string        The uri to configure a Cloud KMS or an HSM used for signing the certificate.
       --common-name string   The common name that replaces the common name in the subject template
       --csr                  Generate a certificate signing request instead of a certificate
-      --curve string         The elliptic curve to use (P-256|P-384|P-521) (default "P-256")
+      --curve string         The elliptic curve or key algorithm to use (P-256|P-384|P-521|ML-DSA-44|ML-DSA-65|ML-DSA-87) (default "P-256")
       --eku strings          Additionally add extended key usages (ASN1 Object Identifier)
       --eku-any              Additionally add ExtKeyUsageAny
       --force                Force overwriting existing files
@@ -127,6 +127,10 @@ Options
                              timestamp or a unix timestamp. If the value is a duration, it is used as the
                              offset from the current time. (default 0s)
       --profile string       The type of certificate to generate (cp-as|cp-ca|cp-root|sensitive-voting|regular-voting) (default "cp-as")
+      --related string       The path to the anchor certificate of the voting group. Adds the
+                             RelatedCertificate extension (RFC 9763) to a voting certificate.
+      --trc string           The path to the TRC whose signature suites the issuance is checked
+                             against (SUITE-6). Only with --ca.
 
 SEE ALSO
 ~~~~~~~~

@@ -35,10 +35,12 @@ import (
 
 func newPayload(pather command.Pather) *cobra.Command {
 	var flags struct {
-		out    string
-		tmpl   string
-		pred   string
-		format string
+		out       string
+		tmpl      string
+		pred      string
+		trcN      string
+		format    string
+		dropRoots bool
 	}
 
 	cmd := &cobra.Command{
@@ -80,6 +82,9 @@ To inspect the created asn.1 file you can use the openssl tool::
 					return serrors.Wrap("validating update", err)
 				}
 				printUpdate(update)
+				if err := checkFreeze(trc, pred, flags.trcN, flags.dropRoots); err != nil {
+					return err
+				}
 			}
 			raw, err := trc.Encode()
 			if err != nil {
@@ -105,6 +110,12 @@ To inspect the created asn.1 file you can use the openssl tool::
 	cmd.MarkFlagRequired("template")
 	cmd.Flags().StringVarP(&flags.pred, "predecessor", "p", "", "Predecessor TRC")
 	cmd.Flags().StringVar(&flags.format, "format", "der", "Output format (der|pem)")
+	cmd.Flags().StringVar(&flags.trcN, "trc-n", "",
+		"TRC N, the newest TRC whose certificates all use ECDSA, for the freeze check.\n"+
+			"Defaults to the predecessor if its certificates all use ECDSA.")
+	cmd.Flags().BoolVar(&flags.dropRoots, "allow-dropping-trc-n-roots", false,
+		"Create the payload even if it drops root certificates of TRC N while TRC N\n"+
+			"is valid. Draft-15 relying parties can then no longer verify signatures.")
 
 	joined := command.Join(pather, cmd)
 	cmd.AddCommand(
@@ -149,6 +160,40 @@ ceremony.
 	}
 	cmd.Flags().StringVar(&flags.format, "format", "pem", "Output format (der|pem)")
 	return cmd
+}
+
+// checkFreeze checks that the TRC keeps the root certificates of TRC N while
+// TRC N is valid (see CheckTRCNRoots). TRC N is read from trcNFile, or is the
+// predecessor if its certificates all use ECDSA. If TRC N is not known, the
+// check is skipped with a warning.
+func checkFreeze(trc, pred *cppki.TRC, trcNFile string, allowDrop bool) error {
+	trcN := pred
+	if trcNFile != "" {
+		signed, err := DecodeFromFile(trcNFile)
+		if err != nil {
+			return serrors.Wrap("loading TRC N", err, "file", trcNFile)
+		}
+		if !signed.TRC.OnlyECDSA() {
+			return serrors.New("TRC N contains certificates that do not use ECDSA",
+				"file", trcNFile)
+		}
+		trcN = &signed.TRC
+	} else if !pred.OnlyECDSA() && !trc.OnlyECDSA() {
+		fmt.Fprintln(os.Stderr, "WARNING: TRC N is unknown, the root certificates of TRC N"+
+			" are not checked. Specify TRC N via --trc-n.")
+		return nil
+	}
+	err := CheckTRCNRoots(trc, trcN)
+	switch {
+	case err == nil:
+		return nil
+	case allowDrop:
+		fmt.Fprintf(os.Stderr, "WARNING: %s\n", err)
+		return nil
+	default:
+		return serrors.Wrap("freeze check failed (override with "+
+			"--allow-dropping-trc-n-roots)", err)
+	}
 }
 
 func loadPredecessor(base bool, pred string) (*cppki.TRC, error) {
