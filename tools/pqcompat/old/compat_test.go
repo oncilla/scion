@@ -578,6 +578,34 @@ func TestOldSideC(t *testing.T) {
 		}
 		out = append(out, r)
 	}
+	// Case 5b, continued: since TRC N is the newest ECDSA-only TRC, signers
+	// pin their key IDs to this TRC. The old verifier knows only TRC N,
+	// fetches the ECDSA-only TRC through NotifyTRC and verifies the entry.
+	{
+		w := newWorld(t)
+		raw, err := os.ReadFile(filepath.Join(w.dir, "trc_n1_ecdsa_only.der"))
+		require.NoError(t, err)
+		n1ID := cppki.TRCID{ISD: 1, Base: 1, Serial: 2}
+		w.fetcher.raw[n1ID] = raw
+		chain, err := cppki.ReadPEMCerts(filepath.Join(w.dir, "chain_ecdsa_only_update.pem"))
+		require.NoError(t, err)
+		_, err = w.db.InsertChain(ctx, chain)
+		require.NoError(t, err)
+		pb, _ := w.readSegmentPB("seg_pin_ecdsa_only.pb")
+		pseg, err := seg.BeaconFromPB(pb)
+		require.NoError(t, err)
+		r := cres{Case: "5b: key ID pinned to the ECDSA-only TRC with field [2]",
+			Accepted: true}
+		for range 3 {
+			if err := segverifier.VerifySegment(ctx, w.verifier(), nil, pseg); err != nil {
+				r.Accepted = false
+				r.Errors = append(r.Errors, err.Error())
+			}
+			r.Fetches = append(r.Fetches, w.fetcher.trcCalls.Load())
+		}
+		assert.True(t, r.Accepted)
+		out = append(out, r)
+	}
 	raw, err := json.MarshalIndent(out, "", "  ")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir(t), "results_c_old.json"), raw, 0o644))

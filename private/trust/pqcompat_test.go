@@ -29,7 +29,6 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
@@ -142,15 +141,7 @@ func TestPQCompatGenerate(t *testing.T) {
 	// TRC N+1 with the new fields but only ECDSA certificates (case 5b): it
 	// separates the effect of fields [2]/[3] from that of ML-DSA
 	// certificates on old decoders.
-	ecOnly := m.TRCN1.TRC
-	ecOnly.Raw = nil
-	ecOnly.Certificates = slices.Clone(m.TRCN.TRC.Certificates)
-	ecOnly.SignatureSuites = nil
-	ecOnly.SignatureAlgorithms = &cppki.SignatureAlgorithmPolicy{
-		Required: []asn1.ObjectIdentifier{es384},
-		Optional: []asn1.ObjectIdentifier{mldsa65},
-	}
-	ecSigned := pkitest.SignTRC(t, ecOnly, m.S1, m.S2)
+	ecSigned := m.ECDSAOnlyUpdate
 	require.NoError(t, ecSigned.Verify(&m.TRCN.TRC))
 	rawEC, err := ecSigned.Encode()
 	require.NoError(t, err)
@@ -187,6 +178,26 @@ func TestPQCompatGenerate(t *testing.T) {
 	assert.Equal(t, uint64(2), keyIDSerial(t, unpinned.ASEntries[0].Signed.HeaderAndBody))
 	require.NoError(t, verifyAll(context.Background(), unpinned, w.verifier()))
 	writeSegment(t, dir, "seg_unpinned.pb", unpinned)
+
+	// Case 5b: the ISD's newest ECDSA-only TRC is the one with the new
+	// fields; it is TRC N for the pin, so the key ID references serial 2.
+	wEC := newWorld(t)
+	wEC.insertTRCs(m.TRCN, m.ECDSAOnlyUpdate)
+	wEC.addAS(m, iaA, es384)
+	ecSeg := newSeg(t)
+	ecES := wEC.extendNew(ecSeg, asEntry(iaA, iaB, 0, 1))
+	require.False(t, ecES.V2, "key ID TRC is ECDSA-only: legacy primary")
+	ecSeg = roundTrip(t, ecSeg)
+	assert.Equal(t, uint64(2), keyIDSerial(t, ecSeg.ASEntries[0].Signed.HeaderAndBody))
+	require.NoError(t, verifyAll(context.Background(), ecSeg, wEC.verifier()))
+	ecChains := filepath.Join(dir, "chain_ecdsa_only_update.pem")
+	var pemChain []byte
+	for _, c := range wEC.chains[0] {
+		pemChain = append(pemChain,
+			pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})...)
+	}
+	require.NoError(t, os.WriteFile(ecChains, pemChain, 0o644))
+	writeSegment(t, dir, "seg_pin_ecdsa_only.pb", ecSeg)
 }
 
 // loadCompatWorld rebuilds the world written by TestPQCompatGenerate.
@@ -303,16 +314,19 @@ func TestPQCompatNotifyTRC(t *testing.T) {
 			// Built by hand: SignerGen itself refuses a chain that no active
 			// TRC accepts (case 4b).
 			signer := trust.Signer{
-				PrivateKey:    as.Key,
-				Algorithm:     signed.ECDSAWithSHA384,
-				AlgorithmOID:  es384,
-				IA:            iaA,
-				Subject:       as.Cert.Subject,
-				Chain:         chain,
-				SubjectKeyID:  as.Cert.SubjectKeyId,
-				Expiration:    as.Cert.NotAfter,
-				TRCID:         m.TRCN.TRC.ID, // pinned to TRC N
-				ChainValidity: cppki.Validity{NotBefore: as.Cert.NotBefore, NotAfter: as.Cert.NotAfter},
+				PrivateKey:   as.Key,
+				Algorithm:    signed.ECDSAWithSHA384,
+				AlgorithmOID: es384,
+				IA:           iaA,
+				Subject:      as.Cert.Subject,
+				Chain:        chain,
+				SubjectKeyID: as.Cert.SubjectKeyId,
+				Expiration:   as.Cert.NotAfter,
+				TRCID:        m.TRCN.TRC.ID, // pinned to TRC N
+				ChainValidity: cppki.Validity{
+					NotBefore: as.Cert.NotBefore,
+					NotAfter:  as.Cert.NotAfter,
+				},
 			}
 			pseg := newSeg(t)
 			require.NoError(t, pseg.AddASEntry(ctx, asEntry(iaA, iaB, 0, 1), signer))
