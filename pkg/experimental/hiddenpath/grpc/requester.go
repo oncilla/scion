@@ -110,7 +110,8 @@ func (f *Requester) hiddenSegments(ctx context.Context, req segfetcher.Request,
 			GroupIds: groups,
 			DstIsdAs: uint64(req.Dst),
 		},
-		libgrpc.RetryProfile...,
+		libgrpc.RetryOption,
+		libgrpc.SegmentsRecvOption,
 	)
 	if err != nil {
 		return nil, err
@@ -157,7 +158,7 @@ func (r AuthoritativeRequester) HiddenSegments(ctx context.Context,
 	client := hspb.NewAuthoritativeHiddenSegmentLookupServiceClient(conn)
 	rep, err := client.AuthoritativeHiddenSegments(ctx, &hspb.AuthoritativeHiddenSegmentsRequest{
 		SignedRequest: signedReq,
-	}, libgrpc.RetryProfile...)
+	}, libgrpc.RetryOption, libgrpc.SegmentsRecvOption)
 	if err != nil {
 		return nil, err
 	}

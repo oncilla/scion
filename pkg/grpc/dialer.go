@@ -165,6 +165,17 @@ func (d *QUICDialer) Dial(ctx context.Context, addr net.Addr) (*grpc.ClientConn,
 
 var RetryOption grpc.CallOption = grpc_retry.WithPerRetryTimeout(3 * time.Second)
 
+// MaxSegmentsMsgSize is the largest response a segment lookup accepts. gRPC
+// limits received messages to 4 MiB by default. With post-quantum additional
+// signatures, an AS entry grows by several kilobytes, and a lookup response
+// with a few hundred segments exceeds the default (about 145 eight-entry
+// segments with ML-DSA-65).
+const MaxSegmentsMsgSize = 64 << 20
+
+// SegmentsRecvOption raises the receive limit of a segment lookup call to
+// MaxSegmentsMsgSize.
+var SegmentsRecvOption grpc.CallOption = grpc.MaxCallRecvMsgSize(MaxSegmentsMsgSize)
+
 // RetryProfile is the common retry profile for RPCs.
 var RetryProfile = []grpc.CallOption{
 	RetryOption,

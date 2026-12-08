@@ -66,6 +66,7 @@ func (f *Requester) Segments(ctx context.Context, req segfetcher.Request,
 			DstIsdAs: uint64(req.Dst),
 		},
 		libgrpc.RetryOption,
+		libgrpc.SegmentsRecvOption,
 		grpc.Peer(&segPeer),
 	)
 	if err != nil {
