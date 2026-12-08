@@ -19,9 +19,14 @@ import (
 
 	"github.com/scionproto/scion/pkg/addr"
 	"github.com/scionproto/scion/pkg/scrypto/cppki"
+	seg "github.com/scionproto/scion/pkg/segment"
 	infra "github.com/scionproto/scion/private/segment/verifier"
 	"github.com/scionproto/scion/private/trust"
 )
+
+// Segment verification uses the multi-signature path for this verifier (see
+// segverifier.VerifySegment).
+var _ seg.EntryVerifier = Verifier{}
 
 // Verifier wraps the trust Verifier to implement the infra.Verifier interface.
 type Verifier struct {

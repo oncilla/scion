@@ -53,13 +53,28 @@ func TestCheckEntryPolicy(t *testing.T) {
 		msg    string
 	}{
 		"legacy entry": {policy: stage1},
-		"unknown algorithm ignored": {
+		"unknown algorithm rejects": {
 			policy: stage1,
 			adds:   []SignatureResult{{Algorithm: unknown, Status: SignatureUnsupported}},
+			msg:    "not listed",
 		},
-		"unlisted algorithm ignored even if invalid": {
+		"unlisted algorithm rejects even if valid": {
 			policy: stage1,
-			adds:   []SignatureResult{{Algorithm: ml87, Status: SignatureInvalid}},
+			adds:   []SignatureResult{{Algorithm: ml87, Status: SignatureValid}},
+			msg:    "not listed",
+		},
+		"one signature satisfies overlapping suites (SUITE-2)": {
+			policy: EntryPolicy{
+				Algorithms: stage1.Algorithms,
+				Suites:     []cppki.SignatureSuite{{es}, {es, ml}, {ml, es}},
+			},
+		},
+		"skipped signature satisfies overlapping suites": {
+			policy: EntryPolicy{
+				Algorithms: stage1.Algorithms,
+				Suites:     []cppki.SignatureSuite{{es}, {ml}, {ml, ml87}},
+			},
+			adds: []SignatureResult{{Algorithm: ml, Status: SignatureUnsupported}},
 		},
 		"optional invalid rejects": {
 			policy: stage1,
@@ -113,19 +128,21 @@ func TestCheckEntryPolicy(t *testing.T) {
 
 func TestCheckManifest(t *testing.T) {
 	es, ml := sigalg.ECDSAWithSHA384, sigalg.MLDSA65
-	p := SignatureResult{Algorithm: es}
-	a := []SignatureResult{{Algorithm: ml}}
+	p := []asn1.ObjectIdentifier{es}
+	pa := []asn1.ObjectIdentifier{es, ml}
 	m := &SignatureManifest{Algorithms: []asn1.ObjectIdentifier{es, ml}}
 
-	assert.NoError(t, checkManifest(nil, p, nil), "legacy entry")
-	assert.ErrorContains(t, checkManifest(nil, p, a), "without signature manifest")
-	assert.NoError(t, checkManifest(m, p, a))
-	assert.ErrorContains(t, checkManifest(m, p, nil), "missing")
+	assert.NoError(t, checkManifest(nil, p), "legacy entry")
+	assert.ErrorContains(t, checkManifest(nil, pa), "without signature manifest")
+	assert.NoError(t, checkManifest(m, pa))
+	assert.ErrorContains(t, checkManifest(m, p), "missing")
 	assert.ErrorContains(t, checkManifest(
-		&SignatureManifest{Algorithms: []asn1.ObjectIdentifier{es}}, p, a),
+		&SignatureManifest{Algorithms: []asn1.ObjectIdentifier{es}}, pa),
 		"not in manifest")
-	assert.ErrorContains(t, checkManifest(m, p, append(a, a...)), "same algorithm")
+	assert.ErrorContains(t, checkManifest(m, append(pa, ml)), "same algorithm")
+	assert.ErrorContains(t, checkManifest(m, []asn1.ObjectIdentifier{es, es}), "same algorithm",
+		"additional signature with the primary's algorithm")
 	assert.ErrorContains(t, checkManifest(
-		&SignatureManifest{Algorithms: []asn1.ObjectIdentifier{es, ml, ml}}, p, a),
+		&SignatureManifest{Algorithms: []asn1.ObjectIdentifier{es, ml, ml}}, pa),
 		"duplicate")
 }

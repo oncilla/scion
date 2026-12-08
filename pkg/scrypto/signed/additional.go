@@ -93,6 +93,9 @@ func SignAdditional(hdr Header, signer crypto.Signer, label string,
 	if hdr.SignatureAlgorithm != SignatureAlgorithmOID {
 		return nil, serrors.New("additional signature must use SIGNATURE_ALGORITHM_OID")
 	}
+	if len(hdr.Metadata) != 0 {
+		return nil, serrors.New("additional signature must not carry metadata")
+	}
 	ad := LabeledAssociatedData(label, parts...)
 	if len(ad) > math.MaxInt32 {
 		return nil, serrors.New("associated data too long")
@@ -139,7 +142,8 @@ func VerifyAdditional(sig *cryptopb.AdditionalSignature, key crypto.PublicKey, l
 
 // ExtractAdditionalHeader extracts the header of an additional signature
 // without verification. It checks that the algorithm is
-// SIGNATURE_ALGORITHM_OID with an OID, and that the body is empty.
+// SIGNATURE_ALGORITHM_OID with an OID, and that the body and the metadata
+// are empty.
 func ExtractAdditionalHeader(sig *cryptopb.AdditionalSignature) (*Header, error) {
 	if sig == nil {
 		return nil, serrors.New("nil additional signature")
@@ -155,6 +159,9 @@ func ExtractAdditionalHeader(sig *cryptopb.AdditionalSignature) (*Header, error)
 	}
 	if hdr.SignatureAlgorithm != SignatureAlgorithmOID || len(hdr.SignatureAlgorithmOID) == 0 {
 		return nil, serrors.New("additional signature must use SIGNATURE_ALGORITHM_OID")
+	}
+	if len(hdr.Metadata) != 0 {
+		return nil, serrors.New("additional signature with non-empty metadata")
 	}
 	return hdr, nil
 }

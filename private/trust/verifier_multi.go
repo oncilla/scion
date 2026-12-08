@@ -22,8 +22,11 @@ import (
 	"slices"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/scionproto/scion/pkg/addr"
 	"github.com/scionproto/scion/pkg/private/serrors"
+	cppb "github.com/scionproto/scion/pkg/proto/control_plane"
 	cryptopb "github.com/scionproto/scion/pkg/proto/crypto"
 	"github.com/scionproto/scion/pkg/scrypto"
 	"github.com/scionproto/scion/pkg/scrypto/cppki"
@@ -73,7 +76,35 @@ func (v Verifier) VerifyAdditional(ctx context.Context, sig *cryptopb.Additional
 		_, err := signed.VerifyAdditional(sig, chain[0].PublicKey, label, parts...)
 		return err
 	})
+	if err == nil {
+		err = v.checkKeyIDTRC(ctx, hdr)
+	}
 	return v.result(ctx, r, chain, err)
+}
+
+// checkKeyIDTRC checks that the TRC the key ID of an additional signature
+// references lists its algorithm. The TRC has been made available by
+// verifyWithKeyID; if it is not stored, it is unavailable.
+func (v Verifier) checkKeyIDTRC(ctx context.Context, hdr *signed.Header) error {
+	var keyID cppb.VerificationKeyID
+	if err := proto.Unmarshal(hdr.VerificationKeyID, &keyID); err != nil {
+		return serrors.Wrap("parsing verification key ID", err)
+	}
+	id := cppki.TRCID{
+		ISD:    addr.IA(keyID.IsdAs).ISD(),
+		Base:   scrypto.Version(keyID.TrcBase),   // nolint - name from published protobuf
+		Serial: scrypto.Version(keyID.TrcSerial), // nolint - name from published protobuf
+	}
+	trc, err := v.Engine.GetSignedTRC(ctx, id, Server(v.BoundServer))
+	if err != nil || trc.IsZero() {
+		return serrors.JoinNoStack(ErrTRCUnavailable,
+			serrors.New("TRC referenced by key ID not available", "id", id, "err", err))
+	}
+	if !trc.TRC.AlgorithmPolicy().Allows(hdr.SignatureAlgorithmOID) {
+		return serrors.New("key ID references a TRC that does not list the algorithm",
+			"id", id, "algorithm", sigalg.Name(hdr.SignatureAlgorithmOID))
+	}
+	return nil
 }
 
 func (v Verifier) result(ctx context.Context, r seg.SignatureResult, chain []*x509.Certificate,
@@ -154,6 +185,30 @@ func (v Verifier) EntryPolicies(ctx context.Context, isd addr.ISD) ([]seg.EntryP
 		policies = append(policies, seg.PolicyFromTRC(&t.TRC))
 	}
 	return policies, nil
+}
+
+// StoredTRCPolicy returns the policy of the TRC if it is stored locally. It
+// never fetches.
+func (v Verifier) StoredTRCPolicy(ctx context.Context, id cppki.TRCID) (
+	seg.EntryPolicy, bool, error) {
+
+	trc, err := v.Engine.GetSignedTRC(ctx, id, Server(v.BoundServer))
+	if err != nil {
+		return seg.EntryPolicy{}, false, err
+	}
+	if trc.IsZero() {
+		return seg.EntryPolicy{}, false, nil
+	}
+	return seg.PolicyFromTRC(&trc.TRC), true, nil
+}
+
+// FetchTRC makes the TRC available, fetching it and the TRCs between the
+// latest stored one and it if needed (see Provider.NotifyTRC).
+func (v Verifier) FetchTRC(ctx context.Context, id cppki.TRCID) error {
+	if err := v.notifyTRC(ctx, id); err != nil {
+		return serrors.JoinNoStack(ErrTRCUnavailable, err, "id", id)
+	}
+	return nil
 }
 
 // SupportsAlgorithm reports whether the verifier supports the algorithm.

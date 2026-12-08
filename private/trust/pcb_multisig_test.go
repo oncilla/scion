@@ -738,18 +738,24 @@ func TestPCBTRCUnavailable(t *testing.T) {
 			}
 			v := verifierW.verifier()
 			v.BoundIA = iaA
-			// With only TRC N, the verifier's policy is the default one:
-			// ML-DSA is not listed and ignored. To exercise the TRC
-			// availability rule, give the verifier the policy of N+1
-			// (as if it knew it, e.g., from a previous version of the
-			// entry) but not the TRC the key ID references.
+			// With only TRC N, ML-DSA is not listed: step 3 tries the one
+			// fallback fetch of N+1, which fails, and rejects the entry.
+			err := pseg.VerifyASEntryMulti(ctx, v, 0)
+			assert.ErrorContains(t, err, "not listed")
+			assert.ErrorContains(t, err, "fetching TRC referenced by key ID")
+			assert.EqualValues(t, 1, verifierW.fetcher.trcCalls.Load())
+
+			// To exercise the TRC availability rule of step 5, give the
+			// verifier the policy of N+1 as the active policy (as during
+			// a grace period in which it lacks the TRC the key ID
+			// references).
 			pv := policyOverride{Verifier: v, policy: seg.PolicyFromTRC(&n1.TRC)}
 			r := pv.VerifyAdditional(ctx, pseg.ASEntries[0].Signed.AdditionalSignatures[0],
 				seg.AdditionalSignatureLabel, pseg.ASEntries[0].Signed.HeaderAndBody,
 				pseg.Info.Raw)
 			assert.Equal(t, seg.SignatureTRCUnavailable, r.Status)
 			assert.Positive(t, verifierW.fetcher.trcCalls.Load())
-			err := pseg.VerifyASEntryMulti(ctx, pv, 0)
+			err = pseg.VerifyASEntryMulti(ctx, pv, 0)
 			if tc.valid {
 				require.NoError(t, err)
 			} else {
@@ -757,6 +763,138 @@ func TestPCBTRCUnavailable(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPCBUnlistedAlgorithm(t *testing.T) {
+	ctx := context.Background()
+	// The signer knows TRC N+1 (stage 1), the verifier only TRC N, under
+	// which ML-DSA is not listed.
+	m := pkitest.NewMigration(t, pkitest.MigrationOptions{})
+	signerW := newWorld(t)
+	signerW.insertTRCs(m.TRCN, m.TRCN1)
+	signerW.addAS(m, iaA, es384, mldsa65)
+	pseg := newSeg(t)
+	signerW.extendNew(pseg, asEntry(iaA, iaC, 0, 1), mldsa65)
+	pseg = roundTrip(t, pseg)
+
+	verifierWorld := func(t *testing.T) *pkiWorld {
+		w := newWorld(t)
+		w.insertTRCs(m.TRCN)
+		for _, c := range signerW.chains {
+			_, err := w.db.InsertChain(ctx, c)
+			require.NoError(t, err)
+		}
+		return w
+	}
+
+	t.Run("fallback fetch of the TRC the key ID references", func(t *testing.T) {
+		w := verifierWorld(t)
+		w.fetcher.trcs[m.TRCN1.TRC.ID] = m.TRCN1
+		v := w.verifier()
+		v.BoundIA = iaA
+		require.NoError(t, pseg.VerifyASEntryMulti(ctx, v, 0))
+		assert.EqualValues(t, 1, w.fetcher.trcCalls.Load())
+		// N+1 is stored now.
+		require.NoError(t, pseg.VerifyASEntryMulti(ctx, v, 0))
+		assert.EqualValues(t, 1, w.fetcher.trcCalls.Load())
+	})
+	t.Run("verifier without ML-DSA still needs the TRC that lists it", func(t *testing.T) {
+		w := verifierWorld(t)
+		v := w.verifier(es384)
+		v.BoundIA = iaA
+		assert.ErrorContains(t, pseg.VerifyASEntryMulti(ctx, v, 0), "not listed")
+		assert.EqualValues(t, 1, w.fetcher.trcCalls.Load())
+	})
+	t.Run("negative cache: one fetch for repeated verifications", func(t *testing.T) {
+		w := verifierWorld(t)
+		p := w.provider()
+		p.FailedTRCFetches = trust.NewTRCFetchFailures(time.Minute)
+		v := trust.Verifier{Engine: p, BoundIA: iaA}
+		for range 3 {
+			assert.ErrorContains(t, pseg.VerifyASEntryMulti(ctx, v, 0), "not listed")
+		}
+		assert.EqualValues(t, 1, w.fetcher.trcCalls.Load())
+	})
+	t.Run("unlisted algorithm in the latest TRC, no newer key ID", func(t *testing.T) {
+		// Both TRCs known, but the entry carries ML-DSA-44, which no TRC
+		// lists. Its key ID references N+1, the latest: no fetch.
+		w2, m2 := stage1(t, pkitest.MigrationOptions{})
+		as44, chain44 := m2.IssueASFrom(t, iaA, sigalg.MLDSA44, m2.CAPQ)
+		w2.addChain(iaA, as44, chain44)
+		var signers []trust.Signer
+		for _, s := range w2.signers(iaA) {
+			if !s.SignatureAlgorithm().Equal(mldsa65) {
+				signers = append(signers, s)
+			}
+		}
+		var primary, extra trust.Signer
+		for _, s := range signers {
+			if s.SignatureAlgorithm().Equal(es384) {
+				primary = s
+			} else {
+				extra = s
+			}
+		}
+		pseg := newSeg(t)
+		require.NoError(t, pseg.AddASEntryMulti(ctx, asEntry(iaA, iaC, 0, 1),
+			seg.EntrySigners{Primary: primary, Additional: []seg.EntrySigner{extra}}))
+		pseg = roundTrip(t, pseg)
+		v := w2.verifier()
+		v.BoundIA = iaA
+		err := pseg.VerifyASEntryMulti(ctx, v, 0)
+		// Step 2 already rejects: the key ID TRC N+1 does not list it.
+		assert.ErrorContains(t, err, "does not list the algorithm")
+		assert.Zero(t, w2.fetcher.trcCalls.Load())
+	})
+}
+
+func TestPCBKeyBinding(t *testing.T) {
+	ctx := context.Background()
+	w, m := stage1(t, pkitest.MigrationOptions{})
+	var primary, pq trust.Signer
+	for _, s := range w.signers(iaA) {
+		if s.SignatureAlgorithm().Equal(es384) {
+			primary = s
+		} else {
+			pq = s
+		}
+	}
+
+	t.Run("additional key ID references a TRC without the algorithm", func(t *testing.T) {
+		// The additional signature references TRC N, which does not list
+		// ML-DSA.
+		bad := pq
+		bad.LatestTRC = m.TRCN.TRC
+		pseg := newSeg(t)
+		require.NoError(t, pseg.AddASEntryMulti(ctx, asEntry(iaA, iaC, 0, 1),
+			seg.EntrySigners{Primary: primary, Additional: []seg.EntrySigner{bad}}))
+		pseg = roundTrip(t, pseg)
+		v := w.verifier()
+		v.BoundIA = iaA
+		assert.ErrorContains(t, pseg.VerifyASEntryMulti(ctx, v, 0),
+			"does not list the algorithm")
+		// VerifyAdditional checks it too, for TRCs fetched in step 5.
+		r := v.VerifyAdditional(ctx, pseg.ASEntries[0].Signed.AdditionalSignatures[0],
+			seg.AdditionalSignatureLabel, additionalInput(t, pseg, 0)...)
+		assert.Equal(t, seg.SignatureInvalid, r.Status)
+		assert.ErrorContains(t, r.Err, "does not list the algorithm")
+	})
+	t.Run("signer selection uses a key ID TRC that lists the algorithm", func(t *testing.T) {
+		bad := pq
+		bad.LatestTRC = m.TRCN.TRC
+		es, _, err := trust.SelectEntrySigners([]trust.Signer{primary, bad},
+			cppki.Validity{NotBefore: time.Now(), NotAfter: time.Now()},
+			[]asn1.ObjectIdentifier{mldsa65})
+		require.NoError(t, err)
+		assert.Empty(t, es.Additional)
+	})
+	t.Run("signer refuses a key ID of another AS", func(t *testing.T) {
+		pseg := newSeg(t)
+		other := w.signers(iaC)[0]
+		err := pseg.AddASEntryMulti(ctx, asEntry(iaA, iaC, 0, 1),
+			seg.EntrySigners{Primary: other})
+		assert.ErrorContains(t, err, "different ISD-AS")
+	})
 }
 
 // policyOverride replaces the policy of the active TRCs.
