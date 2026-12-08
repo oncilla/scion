@@ -1,0 +1,18 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "go_default_library",
+    srcs = [
+        "migration.go",
+        "pkitest.go",
+    ],
+    importpath = "github.com/scionproto/scion/pkg/scrypto/cppki/pkitest",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pkg/addr:go_default_library",
+        "//pkg/private/serrors:go_default_library",
+        "//pkg/scrypto/cms/protocol:go_default_library",
+        "//pkg/scrypto/cppki:go_default_library",
+        "//pkg/scrypto/sigalg:go_default_library",
+    ],
+)

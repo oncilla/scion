@@ -4,6 +4,7 @@ load("//tools:go.bzl", "go_test")
 go_library(
     name = "go_default_library",
     srcs = [
+        "additional.go",
         "algo.go",
         "msg.go",
     ],
@@ -12,6 +13,7 @@ go_library(
     deps = [
         "//pkg/private/serrors:go_default_library",
         "//pkg/proto/crypto:go_default_library",
+        "//pkg/scrypto/sigalg:go_default_library",
         "@org_golang_google_protobuf//proto:go_default_library",
         "@org_golang_google_protobuf//types/known/timestamppb:go_default_library",
     ],

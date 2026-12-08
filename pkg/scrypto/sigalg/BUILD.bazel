@@ -1,0 +1,9 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "go_default_library",
+    srcs = ["sigalg.go"],
+    importpath = "github.com/scionproto/scion/pkg/scrypto/sigalg",
+    visibility = ["//visibility:public"],
+    deps = ["//pkg/private/serrors:go_default_library"],
+)

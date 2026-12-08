@@ -21,6 +21,7 @@ go_library(
         "//pkg/private/util:go_default_library",
         "//pkg/scrypto:go_default_library",
         "//pkg/scrypto/cppki:go_default_library",
+        "//pkg/scrypto/sigalg:go_default_library",
         "//private/config:go_default_library",
     ],
 )

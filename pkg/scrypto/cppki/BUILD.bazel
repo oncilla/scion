@@ -11,6 +11,7 @@ go_library(
         "signed_trc.go",
         "trc.go",
         "trc_asn1.go",
+        "trc_policy.go",
         "validity.go",
     ],
     importpath = "github.com/scionproto/scion/pkg/scrypto/cppki",
@@ -20,6 +21,7 @@ go_library(
         "//pkg/private/serrors:go_default_library",
         "//pkg/scrypto:go_default_library",
         "//pkg/scrypto/cms/protocol:go_default_library",
+        "//pkg/scrypto/sigalg:go_default_library",
     ],
 )
 
@@ -32,6 +34,7 @@ go_test(
         "id_test.go",
         "signed_trc_test.go",
         "trc_asn1_test.go",
+        "trc_policy_test.go",
         "trc_test.go",
         "validity_test.go",
     ],
@@ -43,6 +46,8 @@ go_test(
         "//pkg/scrypto:go_default_library",
         "//pkg/scrypto/cms/oid:go_default_library",
         "//pkg/scrypto/cms/protocol:go_default_library",
+        "//pkg/scrypto/cppki/pkitest:go_default_library",
+        "//pkg/scrypto/sigalg:go_default_library",
         "@com_github_stretchr_testify//assert:go_default_library",
         "@com_github_stretchr_testify//require:go_default_library",
     ],

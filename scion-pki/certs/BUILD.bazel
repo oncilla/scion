@@ -30,6 +30,7 @@ go_library(
         "//pkg/proto/control_plane:go_default_library",
         "//pkg/scrypto/cms/protocol:go_default_library",
         "//pkg/scrypto/cppki:go_default_library",
+        "//pkg/scrypto/sigalg:go_default_library",
         "//pkg/scrypto/signed:go_default_library",
         "//pkg/snet:go_default_library",
         "//pkg/snet/addrutil:go_default_library",
