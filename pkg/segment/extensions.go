@@ -26,6 +26,9 @@ type Extensions struct {
 	StaticInfo *staticinfo.Extension
 	Discovery  *discovery.Extension
 	Digests    *digest.Extension
+	// SignatureManifest lists the algorithms the AS signed the entry with.
+	// Nil for legacy entries without the extension.
+	SignatureManifest *SignatureManifest
 }
 
 func extensionsFromPB(pb *cppb.PathSegmentExtensions) (Extensions, error) {
@@ -42,11 +45,16 @@ func extensionsFromPB(pb *cppb.PathSegmentExtensions) (Extensions, error) {
 		return Extensions{}, err
 	}
 	digest := digest.ExtensionFromPB(pb.Digests)
+	manifest, err := signatureManifestFromPB(pb.SignatureAlgorithms)
+	if err != nil {
+		return Extensions{}, err
+	}
 	return Extensions{
-		HiddenPath: hiddenPath,
-		StaticInfo: staticInfo,
-		Discovery:  discovery,
-		Digests:    digest,
+		HiddenPath:        hiddenPath,
+		StaticInfo:        staticInfo,
+		Discovery:         discovery,
+		Digests:           digest,
+		SignatureManifest: manifest,
 	}, nil
 }
 
@@ -58,13 +66,17 @@ func extensionsToPB(ext Extensions) *cppb.PathSegmentExtensions {
 	staticInfo := staticinfo.ToPB(ext.StaticInfo)
 	discovery := discovery.ToPB(ext.Discovery)
 	digest := digest.ExtensionToPB(ext.Digests)
+	manifest := signatureManifestToPB(ext.SignatureManifest)
 
-	if hiddenPath != nil || staticInfo != nil || discovery != nil || digest != nil {
+	if hiddenPath != nil || staticInfo != nil || discovery != nil || digest != nil ||
+		manifest != nil {
+
 		return &cppb.PathSegmentExtensions{
-			HiddenPath: hiddenPath,
-			StaticInfo: staticInfo,
-			Discovery:  discovery,
-			Digests:    digest,
+			HiddenPath:          hiddenPath,
+			StaticInfo:          staticInfo,
+			Discovery:           discovery,
+			Digests:             digest,
+			SignatureAlgorithms: manifest,
 		}
 	}
 	return nil

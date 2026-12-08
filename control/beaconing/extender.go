@@ -16,6 +16,7 @@ package beaconing
 
 import (
 	"context"
+	"encoding/asn1"
 	"encoding/binary"
 	"hash"
 	"time"
@@ -85,6 +86,10 @@ type DefaultExtender struct {
 	DiscoveryInformation func() *discovery.Extension
 	// EPIC defines whether the EPIC authenticators should be added when the segment is extended.
 	EPIC bool
+	// AdditionalSignatureAlgorithms are signature algorithms the AS signs
+	// with in addition to the ones the TRC policy requires (local policy),
+	// if it holds certificates for them.
+	AdditionalSignatureAlgorithms []asn1.ObjectIdentifier
 
 	// SegmentExpirationDeficient is a gauge that is set to 1 if the expiration time of the segment
 	// is below the maximum expiration time. This happens when the signer expiration time is lower
@@ -120,16 +125,31 @@ func (s *DefaultExtender) Extend(
 		return serrors.Wrap("getting signer", err)
 	}
 	now := time.Now()
-	signer, err := trust.LastExpiring(signers, cppki.Validity{
+	validity := cppki.Validity{
 		NotBefore: pseg.Info.Timestamp,
 		NotAfter:  now,
-	})
-	if err != nil {
-		return serrors.Wrap("selecting signer", err)
+	}
+	var signerExp time.Time
+	var signer Signer
+	var entrySigners *seg.EntrySigners
+	if trustSigners, ok := asTrustSigners(signers); ok {
+		// Sign according to the signature policy of the local ISD: one
+		// signature per suite, plus local extras.
+		es, exp, err := trust.SelectEntrySigners(trustSigners, validity,
+			s.AdditionalSignatureAlgorithms)
+		if err != nil {
+			return serrors.Wrap("selecting signers", err)
+		}
+		entrySigners, signerExp = &es, exp
+	} else {
+		signer, err = trust.LastExpiring(signers, validity)
+		if err != nil {
+			return serrors.Wrap("selecting signer", err)
+		}
+		signerExp = signer.Validity().NotAfter
 	}
 	// Make sure the hop expiration time is not longer than the signer expiration time.
 	expTime := s.MaxExpTime()
-	signerExp := signer.Validity().NotAfter
 	if ts.Add(path.ExpTimeToDuration(expTime)).After(signerExp) {
 		metrics.GaugeSet(s.SegmentExpirationDeficient, 1)
 		var err error
@@ -204,7 +224,11 @@ func (s *DefaultExtender) Extend(
 		}
 	}
 
-	if err := pseg.AddASEntry(ctx, asEntry, signer); err != nil {
+	if entrySigners != nil {
+		if err := pseg.AddASEntryMulti(ctx, asEntry, *entrySigners); err != nil {
+			return err
+		}
+	} else if err := pseg.AddASEntry(ctx, asEntry, signer); err != nil {
 		return err
 	}
 	if egress == 0 {
@@ -358,4 +382,17 @@ func extractBeta(pseg *seg.PathSegment) uint16 {
 		beta = beta ^ sigma
 	}
 	return beta
+}
+
+// asTrustSigners returns the signers as trust signers if all of them are.
+func asTrustSigners(signers []Signer) ([]trust.Signer, bool) {
+	r := make([]trust.Signer, 0, len(signers))
+	for _, s := range signers {
+		ts, ok := s.(trust.Signer)
+		if !ok {
+			return nil, false
+		}
+		r = append(r, ts)
+	}
+	return r, len(r) > 0
 }

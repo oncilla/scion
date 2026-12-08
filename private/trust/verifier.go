@@ -17,6 +17,7 @@ package trust
 import (
 	"context"
 	"crypto/x509"
+	"encoding/asn1"
 	"fmt"
 	"math/rand/v2"
 	"net"
@@ -53,6 +54,11 @@ type Verifier struct {
 	// Engine provides verified certificate chains.
 	Engine Provider
 
+	// SupportedAlgorithms restricts the signature algorithms the verifier
+	// supports for additional signatures. If nil, every algorithm
+	// implemented in sigalg is supported. This is mainly for testing.
+	SupportedAlgorithms []asn1.ObjectIdentifier
+
 	// Cache keeps track of recently used certificates. If nil no cache is used.
 	// This API is experimental.
 	Cache              *cache.Cache
@@ -60,9 +66,30 @@ type Verifier struct {
 	MaxCacheExpiration time.Duration
 }
 
+// ErrTRCUnavailable indicates that the TRC referenced by a key ID could not
+// be fetched or verified.
+var ErrTRCUnavailable = serrors.New("TRC unavailable")
+
 // Verify verifies the signature of the msg.
 func (v Verifier) Verify(ctx context.Context, signedMsg *cryptopb.SignedMessage,
 	associatedData ...[]byte) (*signed.Message, error) {
+
+	var msg *signed.Message
+	_, err := v.verifyWithKeyID(ctx, signedMsg, func(hdr *signed.UnverifiedHeader) []byte {
+		return hdr.VerificationKeyID
+	}, func(chain []*x509.Certificate) error {
+		var err error
+		msg, err = signed.Verify(signedMsg, chain[0].PublicKey, associatedData...)
+		return err
+	})
+	return msg, err
+}
+
+// verifyWithKeyID resolves the key ID of the message and verifies it with
+// check against every matching chain. It returns the chain that verified.
+func (v Verifier) verifyWithKeyID(ctx context.Context, signedMsg *cryptopb.SignedMessage,
+	keyIDFn func(*signed.UnverifiedHeader) []byte,
+	check func([]*x509.Certificate) error) ([]*x509.Certificate, error) {
 
 	l := metrics.VerifierLabels{}
 	hdr, err := signed.ExtractUnverifiedHeader(signedMsg)
@@ -72,7 +99,7 @@ func (v Verifier) Verify(ctx context.Context, signedMsg *cryptopb.SignedMessage,
 	}
 
 	var keyID cppb.VerificationKeyID
-	if err := proto.Unmarshal(hdr.VerificationKeyID, &keyID); err != nil {
+	if err := proto.Unmarshal(keyIDFn(hdr), &keyID); err != nil {
 		metrics.Verifier.Verify(l.WithResult(metrics.ErrValidate)).Inc()
 		return nil, serrors.Wrap("parsing verification key ID", err)
 	}
@@ -99,7 +126,8 @@ func (v Verifier) Verify(ctx context.Context, signedMsg *cryptopb.SignedMessage,
 	}
 	if err := v.notifyTRC(ctx, id); err != nil {
 		metrics.Verifier.Verify(l.WithResult(metrics.ErrInternal)).Inc()
-		return nil, serrors.Wrap("reporting TRC", err, "id", id)
+		return nil, serrors.JoinNoStack(ErrTRCUnavailable,
+			serrors.Wrap("reporting TRC", err, "id", id))
 	}
 	query := ChainQuery{
 		IA:           ia,
@@ -116,10 +144,9 @@ func (v Verifier) Verify(ctx context.Context, signedMsg *cryptopb.SignedMessage,
 		)
 	}
 	for _, c := range chains {
-		signedMsg, err := signed.Verify(signedMsg, c[0].PublicKey, associatedData...)
-		if err == nil {
+		if err := check(c); err == nil {
 			metrics.Verifier.Verify(l.WithResult(metrics.Success)).Inc()
-			return signedMsg, nil
+			return c, nil
 		}
 	}
 	metrics.Verifier.Verify(l.WithResult(metrics.ErrNotFound)).Inc()

@@ -263,6 +263,21 @@ func (ps *PathSegment) LastIA() addr.IA {
 // AddASEntry adds the AS entry and signs the resulting path segment. The
 // signature is created and does not need to be attached to the input AS entry.
 func (ps *PathSegment) AddASEntry(ctx context.Context, asEntry ASEntry, signer Signer) error {
+	rawASEntry, err := encodeASEntryBody(asEntry)
+	if err != nil {
+		return err
+	}
+	signedMsg, err := signer.Sign(ctx, rawASEntry, ps.associatedData(len(ps.ASEntries))...)
+	if err != nil {
+		return serrors.Wrap("signing AS entry", err)
+	}
+	asEntry.Signed = signedMsg
+	ps.ASEntries = append(ps.ASEntries, asEntry)
+	return nil
+}
+
+// encodeASEntryBody encodes the signed body of the AS entry.
+func encodeASEntryBody(asEntry ASEntry) ([]byte, error) {
 	asEntryPB := &cppb.ASEntrySignedBody{
 		IsdAs:     uint64(asEntry.Local),
 		Mtu:       uint32(asEntry.MTU),
@@ -296,15 +311,9 @@ func (ps *PathSegment) AddASEntry(ctx context.Context, asEntry ASEntry, signer S
 	}
 	rawASEntry, err := proto.Marshal(asEntryPB)
 	if err != nil {
-		return serrors.Wrap("packing AS entry", err)
+		return nil, serrors.Wrap("packing AS entry", err)
 	}
-	signedMsg, err := signer.Sign(ctx, rawASEntry, ps.associatedData(len(ps.ASEntries))...)
-	if err != nil {
-		return serrors.Wrap("signing AS entry", err)
-	}
-	asEntry.Signed = signedMsg
-	ps.ASEntries = append(ps.ASEntries, asEntry)
-	return nil
+	return rawASEntry, nil
 }
 
 // Verify verifies each AS entry.
@@ -322,7 +331,11 @@ func (ps *PathSegment) VerifyASEntry(ctx context.Context, verifier Verifier, idx
 	if err := ps.validateIdx(idx); err != nil {
 		return err
 	}
-	_, err := verifier.Verify(ctx, ps.ASEntries[idx].Signed, ps.associatedData(idx)...)
+	ad, err := ps.primaryAssociatedData(idx)
+	if err != nil {
+		return err
+	}
+	_, err = verifier.Verify(ctx, ps.ASEntries[idx].Signed, ad...)
 	return err
 }
 

@@ -157,7 +157,15 @@ func VerifySegment(ctx context.Context, verifier infra.Verifier, server net.Addr
 			),
 		}
 		verifier := verifier.WithServer(server).WithIA(asEntry.Local).WithValidity(validity)
-		if err := segment.VerifyASEntry(ctx, verifier, i); err != nil {
+		var err error
+		if mv, ok := verifier.(seg.EntryVerifier); ok {
+			// Verify all signatures of the entry against the signature
+			// policy of the entry's ISD.
+			err = segment.VerifyASEntryMulti(ctx, mv, i)
+		} else {
+			err = segment.VerifyASEntry(ctx, verifier, i)
+		}
+		if err != nil {
 			return serrors.JoinNoStack(ErrSegment, err,
 				"seg", segment, "as", asEntry.Local)
 		}
